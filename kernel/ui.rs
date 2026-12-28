@@ -55,7 +55,10 @@ const PAGES: &[Page] = &[
     ("Boot", || console::log(console::LOG)),
     ("Tests", || console::log(console::DETAILS).replace("\n\n", "\n")),
     ("System", system),
+    ("Settings", settings),
 ];
+/// The one with a key of its own, see pages().
+const SETTINGS: usize = 4;
 
 /// The three rows of a table with one row of cells, the last one as wide as it takes.
 fn table(cells: &[&str]) -> [String; 3] {
@@ -149,8 +152,19 @@ fn system() -> String {
     format!("Memory\n{}\nTime\n{}\nTasks\n{}", memory(), uptime(), tasks())
 }
 
+fn settings() -> String {
+    let (layout, detect) = match arch::keymap() {
+        Some(i) => (arch::KEYMAPS[i], "press D to detect it again"),
+        None => ("chosen by the terminal at the other end", "no keyboard here"),
+    };
+    String::from("Keyboard\n") + &row("layout", layout) + &row("detection", detect)
+}
+
 /// Titles start at the margin.
 fn color_of(line: &str) -> Color {
+    if line.trim_start().starts_with(['┌', '│', '└']) {
+        return Color::Yellow; // a question
+    }
     match line.as_bytes() {
         [b'[', ..] => Color::LightRed, // [ ERR  ]
         [] | [b' ', ..] => Color::LightGrey,
@@ -174,10 +188,10 @@ fn fit(text: &str, rows: usize) -> Vec<String> {
     lines.into_iter().map(|line| format!("{:<WIDTH$}", cut(line))).collect()
 }
 
-fn show(page: usize) {
+fn show(page: usize, text: &str) {
     console::home();
     header(page);
-    for line in fit(&PAGES[page - 1].1(), HEIGHT - HEADER) {
+    for line in fit(text, HEIGHT - HEADER) {
         console::next_row();
         console::colored(color_of(&line), format_args!("{line}"));
     }
@@ -190,10 +204,16 @@ pub fn pages() -> Option<char> {
     console::page(true);
     'pages: for page in 1..=PAGES.len() {
         loop {
-            show(page);
+            show(page, &PAGES[page - 1].1());
             match input::wait_until(arch::timer_ticks() + TIMER_HZ as u64) {
                 None => {} // a second has passed: some of them change
                 Some('\t') => break,
+                Some('d' | 'D') if page == SETTINGS => {
+                    if let Some(current) = arch::keymap() {
+                        show(page, &input::question(current));
+                        input::detect_keymap(current);
+                    }
+                }
                 Some(c) => {
                     key = Some(c);
                     break 'pages;
@@ -213,6 +233,11 @@ pub fn test() {
 
     kcheck!(bar(1, 4, 8) == "██░░░░░░" && bar(0, 4, 2) == "░░" && bar(4, 4, 2) == "██");
     kcheck!(bar(1, 1000, 3) == "█░░" && bar(9, 4, 2) == "██" && bar(0, 0, 2) == "░░");
+    // A box: all its rows start and end in the same place.
+    kcheck!((0..arch::KEYMAPS.len()).all(|i| {
+        input::question(i).lines().all(|l| l.starts_with("  ") && l.chars().count() == 62)
+    }));
+    kcheck!(PAGES[SETTINGS - 1].0 == "Settings" && settings().starts_with("Keyboard\n"));
     kcheck!(clock(93_784) == (1, 2, 3, 4) && clock(86_399) == (0, 23, 59, 59));
 
     kcheck!(size(1536) == "1536 KiB = 1.5 MiB = 0.00 GiB");

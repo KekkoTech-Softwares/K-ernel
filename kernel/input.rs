@@ -170,33 +170,39 @@ pub fn wait() -> char {
     }
 }
 
-const QUESTION: &str = "
-  ┌──────────────────────────────────────────────────────────┐
+/// The question detect_keymap() waits an answer to. `current` is what stays without one.
+pub fn question(current: usize) -> String {
+    let otherwise = alloc::format!("Enter, or nothing: {}.", arch::KEYMAPS[current]);
+    alloc::format!(
+        "  ┌──────────────────────────────────────────────────────────┐
   │                                                          │
   │      PRESS THE  [ - ]  KEY  to set up your keyboard      │
   │                                                          │
   │   The one near the letters, not on the keypad.           │
-  │   You have 5 seconds. Enter, or nothing: US layout.      │
+  │   You have 5 seconds. {otherwise:<35}│
   │                                                          │
   └──────────────────────────────────────────────────────────┘
-
-";
+"
+    )
+}
 
 /// Keyboards do not say what is printed on their keys: they send positions, the
 /// same for all. So one key is asked for, that sits in a different place on each.
 /// Not for long: a server may have nobody in front of it.
 pub fn choose_keymap() {
-    if arch::keymap().is_none() {
-        return;
-    }
+    let Some(current) = arch::keymap() else { return };
     // Not in the log: the answer is enough there.
     let before = console::set_channels(console::DEVICES);
-    console::colored(Color::Yellow, format_args!("{QUESTION}"));
+    console::colored(Color::Yellow, format_args!("\n{}\n", question(current)));
     console::set_channels(before);
+    krow!("keyboard", "{}", arch::KEYMAPS[detect_keymap(current)]);
+}
+
+/// Waits for the answer, and uses it. Without one, `chosen`.
+pub fn detect_keymap(mut chosen: usize) -> usize {
     arch::guess_keymap(); // whatever was typed before the question
     forget();
     let end = arch::timer_ticks() + 5 * TIMER_HZ as u64;
-    let mut chosen = 0;
     while arch::timer_ticks() < end {
         if let Some(guess) = arch::guess_keymap() {
             chosen = guess;
@@ -209,7 +215,7 @@ pub fn choose_keymap() {
     }
     forget(); // the answer is not a command
     arch::set_keymap(chosen);
-    krow!("keyboard", "{}", arch::KEYMAPS[chosen]);
+    chosen
 }
 
 /// Characters past ASCII that can be typed: the ones a PC screen can show.
