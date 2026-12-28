@@ -40,6 +40,7 @@ the hardware what it actually loaded, and tries what must not work.
 | Interrupts     | 8259A                          | GICv3                              |
 | Timer          | 8254                           | generic timer                      |
 | Output         | VGA text, COM1                 | PL011                              |
+| Input          | PS/2 keyboard, COM1            | PL011                              |
 | Tried on       | QEMU                           | QEMU `virt`, also on an Apple M5   |
 
 On the M5 the processor is real, the devices are still emulated. Neither machine
@@ -48,7 +49,7 @@ has been tried on real hardware from end to end yet.
 - [x] **Phase 0** — development environment (cross-compiled toolchain)
 - [x] **Phase 1** — boot via GRUB/Multiboot, VGA and serial output
 - [x] **Phase 2** — GDT and TSS (segmentation)
-- [ ] **Phase 3** — IDT, exceptions and hardware interrupts (timer done, keyboard next)
+- [x] **Phase 3** — exceptions and hardware interrupts, timer, keyboard
 - [ ] **Phase 4** — memory management (physical allocator, paging with W^X and heap done; page-fault handling next)
 - [ ] **Phase 5** — multitasking
 - [ ] **Phase 6** — drivers and filesystem
@@ -147,6 +148,7 @@ arch/x86_64/gdt.rs    GDT, TSS and the interrupt stacks
 arch/x86_64/idt.rs    IDT, entry stubs, dispatcher and register dump
 arch/x86_64/pic.rs    8259A pair: remapped off the exception vectors, masks, EOI
 arch/x86_64/pit.rs    8254 timer: 100 Hz on IRQ 0, 64-bit tick counter
+arch/x86_64/keyboard.rs PS/2 keyboard, US layout
 arch/x86_64/paging.rs What the bits of a page table entry mean
 arch/x86_64/probe.rs  Touches an address to see whether it faults, for the self tests
 arch/x86_64/tests.rs  Self tests that read the machine state back from the CPU
@@ -160,6 +162,7 @@ arch/*/config.mk      What the build does differently on each machine
 kernel/main.rs        Root of the crate and kernel_main, the generic entry point
 kernel/console.rs     Formatted output, colours, output channels
 kernel/panic.rs       The last words of a kernel that cannot go on
+kernel/input.rs       What is typed, from the keyboard or from a serial port
 kernel/ktest.rs       Boot-time self-test runner
 kernel/version.rs     Name and version
 kernel/multiboot.rs   Memory map of a PC: untrusted input, every length checked
@@ -261,6 +264,7 @@ deve funzionare.
 | Interrupt      | 8259A                          | GICv3                              |
 | Timer          | 8254                           | timer generico                     |
 | Output         | testo VGA, COM1                | PL011                              |
+| Input          | tastiera PS/2, COM1            | PL011                              |
 | Provato su     | QEMU                           | QEMU `virt`, anche su un Apple M5  |
 
 Sull'M5 il processore è vero, i dispositivi sono ancora emulati. Nessuna delle due
@@ -269,7 +273,7 @@ macchine è ancora stata provata per intero su hardware vero.
 - [x] **Fase 0** — ambiente di sviluppo (toolchain cross-compilata)
 - [x] **Fase 1** — boot via GRUB/Multiboot, output VGA e seriale
 - [x] **Fase 2** — GDT e TSS (segmentazione)
-- [ ] **Fase 3** — IDT, eccezioni e interrupt hardware (timer fatto, poi la tastiera)
+- [x] **Fase 3** — eccezioni e interrupt hardware, timer, tastiera
 - [ ] **Fase 4** — gestione della memoria (allocatore fisico, paging con W^X e heap fatti; poi la gestione dei page fault)
 - [ ] **Fase 5** — multitasking
 - [ ] **Fase 6** — driver e filesystem
@@ -369,6 +373,7 @@ arch/x86_64/gdt.rs    GDT, TSS e gli stack di interrupt
 arch/x86_64/idt.rs    IDT, stub di ingresso, dispatcher e dump dei registri
 arch/x86_64/pic.rs    Coppia 8259A: rimappata fuori dai vettori delle eccezioni, maschere, EOI
 arch/x86_64/pit.rs    Timer 8254: 100 Hz su IRQ 0, contatore di tick a 64 bit
+arch/x86_64/keyboard.rs Tastiera PS/2, layout US
 arch/x86_64/paging.rs Che cosa significano i bit di una voce delle page table
 arch/x86_64/probe.rs  Tocca un indirizzo per vedere se dà un fault, per i self test
 arch/x86_64/tests.rs  Self test che rileggono dalla CPU lo stato della macchina
@@ -382,6 +387,7 @@ arch/*/config.mk      Che cosa cambia nella build da una macchina all'altra
 kernel/main.rs        Radice del crate e kernel_main, il punto d'ingresso generico
 kernel/console.rs     Output formattato, colori, canali di output
 kernel/panic.rs       Le ultime parole di un kernel che non può continuare
+kernel/input.rs       Ciò che si scrive, dalla tastiera o da una seriale
 kernel/ktest.rs       Esecuzione dei self test al boot
 kernel/version.rs     Nome e versione
 kernel/multiboot.rs   Memory map di un PC: input non fidato, ogni lunghezza verificata

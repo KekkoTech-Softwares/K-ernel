@@ -13,6 +13,7 @@ use core::ops::Range;
 mod gdt;
 mod idt;
 mod io;
+mod keyboard;
 #[path = "paging.rs"]
 pub mod entry;
 mod pic;
@@ -40,6 +41,7 @@ pub const TESTS: &[Suite] = &[
     ("pic", tests::pic),
     ("idt", tests::idt),
     ("pit", tests::pit),
+    ("keyboard", tests::keyboard),
 ];
 
 /// boot.s maps the first 4 GiB.
@@ -84,6 +86,12 @@ pub unsafe fn init(magic: u64, mb_info: u64) -> (impl RegionMap, Range<u64>) {
     assert!(magic == BOOTLOADER_MAGIC, "not booted through Multiboot: magic {magic:#010x}");
     // SAFETY: the magic is right.
     unsafe { MemoryMap::from_info(mb_info) }.expect("the bootloader gave no usable memory map")
+}
+
+/// Whatever can be typed on. After the self tests, which want no surprises.
+pub fn input_init() {
+    keyboard::init();
+    serial::listen();
 }
 
 // None of these three says nomem: that is what keeps the compiler from moving

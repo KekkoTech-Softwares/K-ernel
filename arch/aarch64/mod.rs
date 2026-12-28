@@ -9,7 +9,7 @@
 
 use core::arch::{asm, global_asm};
 use core::ops::Range;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 #[path = "paging.rs"]
 pub mod entry;
@@ -20,6 +20,7 @@ mod serial;
 mod tests;
 mod timer;
 
+use crate::console::kerr;
 use crate::fdt::Fdt;
 use crate::ktest::Suite;
 use crate::mm::RegionMap;
@@ -49,6 +50,8 @@ static LOAD_ADDRESS: AtomicU64 = AtomicU64::new(0);
 
 /// Start of the registers of each device, once init() has found them.
 static UART: AtomicU64 = AtomicU64::new(0);
+/// Its interrupt, or 0.
+static UART_LINE: AtomicU32 = AtomicU32::new(0);
 static DISTRIBUTOR: AtomicU64 = AtomicU64::new(0);
 static REDISTRIBUTOR: AtomicU64 = AtomicU64::new(0);
 
@@ -111,7 +114,7 @@ pub unsafe fn init(device_tree: u64, load_address: u64) -> (impl RegionMap, Rang
     // The registers must sit on a page of their own, or mapping them would map
     // something else too.
     let registers = |name: &str, index: usize, len: u64| {
-        let range = tree.device(name).and_then(|mut r| r.nth(index)).and_then(Result::ok);
+        let range = tree.device(name).and_then(|n| n.regs().nth(index)).and_then(Result::ok);
         range.filter(|r| r.start.is_multiple_of(PAGE) && r.end - r.start >= len).map(|r| r.start)
     };
     let mapped = |phys: u64, len| phys_to_virt(phys, len).expect("device out of reach").cast();
@@ -120,6 +123,9 @@ pub unsafe fn init(device_tree: u64, load_address: u64) -> (impl RegionMap, Rang
     UART.store(uart, Ordering::Relaxed);
     // SAFETY: mapped as device memory by boot.s, and then by paging::init().
     unsafe { serial::init(mapped(uart, PAGE)) };
+
+    let line = tree.device("arm,pl011").and_then(|n| n.gic_interrupt()).filter(|&l| l >= 32);
+    UART_LINE.store(line.unwrap_or(0), Ordering::Relaxed);
 
     let distributor = registers("arm,gic-v3", 0, 0x1_0000).expect("no GICv3");
     let redistributor =
@@ -135,6 +141,18 @@ pub unsafe fn init(device_tree: u64, load_address: u64) -> (impl RegionMap, Rang
     }
 
     (tree.regions(), device_tree..device_tree + size as u64)
+}
+
+/// Whatever can be typed on: here, the serial port. After the self tests, which
+/// want no surprises.
+pub fn input_init() {
+    match UART_LINE.load(Ordering::Relaxed) {
+        0 => kerr!("the serial port has no interrupt: output only\n"),
+        line => {
+            serial::listen();
+            gic::enable_shared(line);
+        }
+    }
 }
 
 // None of these says nomem: that is what keeps the compiler from moving a memory

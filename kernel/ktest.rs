@@ -9,9 +9,11 @@
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use crate::console::{self, kerr, kinfo, kprint};
-use crate::{arch, fdt_test, mm};
+use crate::{arch, fdt_test, input, mm};
 
 pub type Suite = (&'static str, fn());
+
+const OTHERS: &[Suite] = &[("fdt", fdt_test::run), ("input", input::test)];
 
 static CHECKS: AtomicU32 = AtomicU32::new(0);
 static FAILED: AtomicU32 = AtomicU32::new(0);
@@ -42,7 +44,7 @@ fn totals() -> (u32, u32) {
 pub fn run() {
     let before = console::set_channels(console::SERIAL);
     kprint!("\n---- self tests ----\n");
-    for (name, suite) in arch::TESTS.iter().chain(mm::TESTS).chain(&[("fdt", fdt_test::run as fn())]) {
+    for (name, suite) in arch::TESTS.iter().chain(mm::TESTS).chain(OTHERS) {
         let (checks, failed) = totals();
         kprint!("{name:<10}");
         suite();

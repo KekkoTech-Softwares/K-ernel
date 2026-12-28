@@ -78,10 +78,10 @@ impl<'a> Fdt<'a> {
         Nodes { fdt: *self, at: 0, depth: 0, cells: [(0, 0); 3], section: b"", done: false }
     }
 
-    /// Registers of the first device compatible with `name`.
+    /// The first device compatible with `name`.
     // ponytail: children of the root only. A device behind a bus with address
     // translation needs `ranges`; no machine we run on has one we use.
-    pub fn device(&self, name: &str) -> Option<Regs<'a>> {
+    pub fn device(&self, name: &str) -> Option<Node<'a>> {
         self.nodes()
             .map_while(Result::ok)
             .find(|n| {
@@ -89,7 +89,6 @@ impl<'a> Fdt<'a> {
                     && !n.disabled
                     && n.compatible.split(|&c| c == 0).any(|c| c == name.as_bytes())
             })
-            .map(|n| n.regs())
     }
 
     /// The memory map: what is RAM, and what the firmware wants left alone.
@@ -142,6 +141,7 @@ pub struct Node<'a> {
     section: &'a [u8],
     compatible: &'a [u8],
     reg: &'a [u8],
+    interrupts: &'a [u8],
     disabled: bool,
     /// How many 32-bit cells make an address and a size, in `reg`.
     cells: (u32, u32),
@@ -154,8 +154,20 @@ impl<'a> Node<'a> {
             && self.name.split(|&c| c == b'@').next() == Some(b"memory")
     }
 
-    fn regs(&self) -> Regs<'a> {
+    pub fn regs(&self) -> Regs<'a> {
         Regs { bytes: self.reg, cells: self.cells }
+    }
+
+    /// The first interrupt, as a GIC numbers them: shared lines start at 32,
+    /// private ones at 16.
+    pub fn gic_interrupt(&self) -> Option<u32> {
+        let first = match u32_at(self.interrupts, 0)? {
+            0 => 32,
+            1 => 16,
+            _ => return None,
+        };
+        let line = u32_at(self.interrupts, 4)?.checked_add(first)?;
+        (line < 1020).then_some(line)
     }
 }
 
@@ -242,6 +254,7 @@ impl<'a> Nodes<'a> {
             section: self.section,
             compatible: b"",
             reg: b"",
+            interrupts: b"",
             disabled: false,
             cells: self.cells.get(self.depth - 1).copied().unwrap_or((0, 0)),
         };
@@ -257,6 +270,7 @@ impl<'a> Nodes<'a> {
                     match key {
                         b"compatible" => node.compatible = value,
                         b"reg" => node.reg = value,
+                        b"interrupts" => node.interrupts = value,
                         b"status" => node.disabled = !matches!(value, b"okay\0" | b"ok\0"),
                         b"#address-cells" => own.0 = u32_at(value, 0)?,
                         b"#size-cells" => own.1 = u32_at(value, 0)?,

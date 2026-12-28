@@ -28,6 +28,7 @@ mod console;
 #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
 mod fdt;
 mod fdt_test;
+mod input;
 mod ktest;
 mod lock;
 mod mm;
@@ -65,6 +66,7 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
     kprint!("\n");
     kinfo!("memory: {} KiB free\n", pmm::free_frames() as u64 * pmm::FRAME_SIZE / 1024);
 
+    arch::input_init();
     arch::irq_enable();
     kinfo!("interrupts enabled, timer at {TIMER_HZ} Hz: wheels up in 30\n");
 
@@ -79,7 +81,13 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
     kinfo!("timer is ticking: {start} -> {}\n", arch::timer_ticks());
     kinfo!("7-Adam-15, show this kernel on duty\n");
 
+    kinfo!("the keyboard works, the shell does not exist yet: type away\n\n");
+    let mut line = input::Line::new();
     loop {
+        while let Some(byte) = input::read() {
+            line.echo(byte);
+        }
+        // A key pressed right here waits for the next tick, 10 ms at most.
         arch::halt();
     }
 }

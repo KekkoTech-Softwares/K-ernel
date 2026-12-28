@@ -1,20 +1,27 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
 //
-// gic.rs — GICv3, the interrupt controller. One CPU, and the one line we use.
+// gic.rs — GICv3, the interrupt controller. One CPU, and the two lines we use.
 //
 // The distributor and the redistributor are memory; acknowledging and ending an
 // interrupt go through system registers.
 
 use core::arch::asm;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use super::timer;
+use super::{serial, timer};
 
 /// Interrupt ids from here to 1023 mean "nothing to serve".
 const SPECIAL: u32 = 1020;
 
 const GICD_CTLR: usize = 0x0000 / 4;
+const GICD_TYPER: usize = 0x0004 / 4;
+// Shared lines, 32 and up: a bit, a byte or a 64-bit word for each.
+const GICD_IGROUPR: usize = 0x0080 / 4;
+const GICD_ISENABLER: usize = 0x0100 / 4;
+const GICD_ICENABLER: usize = 0x0180 / 4;
+const GICD_IPRIORITYR: usize = 0x0400;
+const GICD_IROUTER: usize = 0x6000;
 const GICR_TYPER_HIGH: usize = 0x000C / 4;
 const GICR_WAKER: usize = 0x0014 / 4;
 /// The second 64 KiB of a redistributor: the private lines of its CPU.
@@ -26,7 +33,10 @@ const GICR_IPRIORITYR: usize = PRIVATE + 0x0400 / 4;
 /// How much of a redistributor belongs to one CPU.
 pub const REDISTRIBUTOR_SIZE: u64 = 0x2_0000;
 
+static DISTRIBUTOR: AtomicU64 = AtomicU64::new(0);
 static REDISTRIBUTOR: AtomicU64 = AtomicU64::new(0);
+/// The shared line of the serial port, once it is open.
+static SERIAL_LINE: AtomicU32 = AtomicU32::new(0);
 
 /// Register `index` of this CPU's redistributor, for the self tests too.
 pub fn redistributor(index: usize) -> *mut u32 {
@@ -36,6 +46,7 @@ pub fn redistributor(index: usize) -> *mut u32 {
 /// # Safety
 /// The two frames are mapped as device memory, for good.
 pub unsafe fn init(distributor: *mut u32, redistributor_base: *mut u32) {
+    DISTRIBUTOR.store(distributor as u64, Ordering::Relaxed);
     REDISTRIBUTOR.store(redistributor_base as u64, Ordering::Relaxed);
     let mpidr: u64;
     // SAFETY: the registers of a GICv3, in the order its manual asks for. The
@@ -53,6 +64,11 @@ pub unsafe fn init(distributor: *mut u32, redistributor_base: *mut u32) {
         while distributor.add(GICD_CTLR).read_volatile() & 1 << 31 != 0 {}
         distributor.add(GICD_CTLR).write_volatile(1 << 4 | 1 << 1);
         while distributor.add(GICD_CTLR).read_volatile() & 1 << 31 != 0 {}
+
+        // Whatever the firmware had open is not for us.
+        for i in 1..=(distributor.add(GICD_TYPER).read_volatile() & 0x1F) as usize {
+            distributor.add(GICD_ICENABLER + i).write_volatile(u32::MAX);
+        }
 
         let waker = redistributor(GICR_WAKER);
         waker.write_volatile(waker.read_volatile() & !(1 << 1));
@@ -86,6 +102,26 @@ pub fn enable(line: u32) {
     unsafe { redistributor(GICR_ISENABLER0).write_volatile(1 << line) }
 }
 
+/// Opens the line of the serial port, one of those any CPU could serve.
+pub fn enable_shared(line: u32) {
+    let distributor = DISTRIBUTOR.load(Ordering::Relaxed) as *mut u32;
+    let (word, bit, line) = (line as usize / 32, 1 << (line % 32), line as usize);
+    let mpidr: u64;
+    // SAFETY: init() has run; every write concerns this line alone.
+    unsafe {
+        let lines = 32 * (1 + (distributor.add(GICD_TYPER).read_volatile() as usize & 0x1F));
+        assert!((32..lines.min(1020)).contains(&line), "gic: line {line} does not exist");
+        SERIAL_LINE.store(line as u32, Ordering::Relaxed);
+        asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nomem, nostack));
+        let group = distributor.add(GICD_IGROUPR + word);
+        group.write_volatile(group.read_volatile() | bit);
+        distributor.cast::<u8>().add(GICD_IPRIORITYR + line).write_volatile(0xA0);
+        let router = distributor.cast::<u8>().add(GICD_IROUTER + 8 * line).cast::<u64>();
+        router.write_volatile(mpidr & 0xFF_00FF_FFFF); // to this CPU
+        distributor.add(GICD_ISENABLER + word).write_volatile(bit);
+    }
+}
+
 /// The IRQ vector ends up here, with interrupts off.
 pub fn dispatch() {
     let id: u64;
@@ -95,6 +131,7 @@ pub fn dispatch() {
     match id {
         SPECIAL..1024 => return, // it went away: nothing to end either
         timer::LINE => timer::tick(),
+        _ if id == SERIAL_LINE.load(Ordering::Relaxed) => serial::on_interrupt(),
         _ => panic!("gic: interrupt {id} was never enabled"),
     }
     // SAFETY: ICC_EOIR1_EL1, with the id just acknowledged.

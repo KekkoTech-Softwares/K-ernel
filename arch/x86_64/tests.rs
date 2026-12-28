@@ -13,6 +13,7 @@ use core::sync::atomic::Ordering::Relaxed;
 
 use super::gdt::{self, Tss};
 use super::idt::{self, Gate};
+use super::keyboard::Decoder;
 use super::{pic, pit, probe};
 use crate::ktest::kcheck;
 use crate::mm::paging::{DIRECT_MAP, Fault};
@@ -217,4 +218,34 @@ pub fn pit() {
     kcheck!(pit::ticks() == 0); // interrupts are still off
     // Open means irq_register() ran: nothing else opens a line.
     kcheck!(pic::masks() & 1 << pit::IRQ == 0);
+}
+
+pub fn keyboard() {
+    // What comes out of a sequence of scan codes, padded with zeroes.
+    let typed = |codes: &[u8]| {
+        let (mut decoder, mut out, mut len) = (Decoder::new(), [0u8; 8], 0);
+        for &code in codes {
+            if let Some(c) = decoder.feed(code) {
+                out[len] = c;
+                len += 1;
+            }
+        }
+        out
+    };
+    kcheck!(typed(&[0x1E, 0x9E, 0x30, 0x39, 0x1C]) == *b"ab \n\0\0\0\0");
+    // Shift, either one, until it is released.
+    kcheck!(typed(&[0x2A, 0x1E, 0x02, 0xAA, 0x1E]) == *b"A!a\0\0\0\0\0");
+    kcheck!(typed(&[0x2A, 0x36, 0xAA, 0x1E, 0xB6, 0x1E]) == *b"Aa\0\0\0\0\0\0");
+    // Caps Lock: letters only, and shift turns it round.
+    kcheck!(typed(&[0x3A, 0xBA, 0x1E, 0x02, 0x2A, 0x1E, 0x02]) == *b"A1a!\0\0\0\0");
+    // Arrows write nothing, not even the digits they share a code with.
+    kcheck!(typed(&[0xE0, 0x48, 0xE0, 0xC8, 0x48]) == *b"8\0\0\0\0\0\0\0");
+    // The shift some keys pretend to press, and the keypad's slash.
+    kcheck!(typed(&[0xE0, 0x2A, 0x1E, 0xE0, 0x35]) == *b"a/\0\0\0\0\0\0");
+    // Pause, then a letter.
+    kcheck!(typed(&[0xE1, 0x1D, 0x45, 0xE1, 0x9D, 0xC5, 0x1E]) == *b"a\0\0\0\0\0\0\0");
+    // Every byte, in every state: no key is outside the tables.
+    let mut decoder = Decoder::new();
+    let count = (0..=0xFFFFu32).filter(|&i| decoder.feed((i * 167 >> 3) as u8).is_some()).count();
+    kcheck!(count > 0);
 }

@@ -68,6 +68,10 @@ impl Screen {
         match c {
             b'\n' => self.newline(),
             b'\r' => self.column = 0,
+            // One cell back, without touching it. The first one has no "back".
+            0x08 if self.column > 0 => self.column -= 1,
+            0x08 if self.row > 0 => (self.row, self.column) = (self.row - 1, WIDTH - 1),
+            0x08 => {}
             b'\t' => loop {
                 self.put(b' ');
                 if self.column.is_multiple_of(4) {

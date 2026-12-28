@@ -36,12 +36,13 @@ impl Blob {
     }
 }
 
-const STRINGS: &[u8] = b"reg\0compatible\0status\0#address-cells\0#size-cells\0";
+const STRINGS: &[u8] = b"reg\0compatible\0status\0#address-cells\0#size-cells\0interrupts\0";
 const REG: u32 = 0;
 const COMPATIBLE: u32 = 4;
 const STATUS: u32 = 15;
 const ADDRESS_CELLS: u32 = 22;
 const SIZE_CELLS: u32 = 37;
+const INTERRUPTS: u32 = 49;
 const STRUCTURE: usize = 40 + 32;
 
 fn words<const N: usize>(values: [u32; N]) -> [[u8; 4]; N] {
@@ -76,6 +77,7 @@ fn tree() -> Blob {
     b.begin(b"uart@7000\0");
     b.property(COMPATIBLE, b"arm,pl011\0arm,primecell\0");
     b.property(REG, words([0, 0x7000, 0x100]).as_flattened());
+    b.property(INTERRUPTS, words([0, 5, 4]).as_flattened());
     b.word(2);
     b.word(2);
     b.word(9);
@@ -115,10 +117,11 @@ pub fn run() {
     kcheck!(map.next() == region(0x2000, 0x800, false)); // with cells of its own
     kcheck!(map.next().is_none());
 
-    let uart = |name| fdt.device(name).and_then(|mut r| r.next());
+    let uart = |name| fdt.device(name).and_then(|n| n.regs().next());
     kcheck!(uart("arm,pl011") == Some(Ok(0x7000..0x7100)));
     kcheck!(uart("arm,primecell") == Some(Ok(0x7000..0x7100)));
     kcheck!(uart("arm,pl01").is_none());
+    kcheck!(fdt.device("arm,pl011").and_then(|n| n.gic_interrupt()) == Some(37));
 
     let strings = len - STRINGS.len().next_multiple_of(4);
     // Cut anywhere, it is refused or reports an error: it never looks whole.
