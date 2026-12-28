@@ -41,10 +41,12 @@ the hardware what it actually loaded, and tries what must not work.
 | Timer          | local APIC, or 8254            | generic timer                      |
 | Output         | VGA text or pixels, COM1       | PL011                              |
 | Input          | PS/2 keyboard, COM1            | PL011                              |
-| Tried on       | QEMU                           | QEMU `virt`, also on an Apple M5   |
+| Tried on       | QEMU, an ASUS X540LA           | QEMU `virt`, also on an Apple M5   |
 
-On the M5 the processor is real, the devices are still emulated. Neither machine
-has been tried on real hardware from end to end yet.
+On the X540LA, a laptop with a Core i3-5005U, it started from a USB stick through
+UEFI on 28 December 2026: 254 + 51 self tests passed, keyboard included. On the M5
+the processor is real, the devices are still emulated: no complete ARM machine has
+been tried yet.
 
 - [x] **Phase 0** — development environment (cross-compiled toolchain)
 - [x] **Phase 1** — boot via GRUB/Multiboot, VGA and serial output
@@ -276,10 +278,12 @@ deve funzionare.
 | Timer          | local APIC, or 8254            | timer generico                     |
 | Output         | testo VGA o pixel, COM1        | PL011                              |
 | Input          | tastiera PS/2, COM1            | PL011                              |
-| Provato su     | QEMU                           | QEMU `virt`, anche su un Apple M5  |
+| Provato su     | QEMU, un ASUS X540LA           | QEMU `virt`, anche su un Apple M5  |
 
-Sull'M5 il processore è vero, i dispositivi sono ancora emulati. Nessuna delle due
-macchine è ancora stata provata per intero su hardware vero.
+Sull'X540LA, un portatile con un Core i3-5005U, è partito da una chiavetta USB con
+UEFI il 28 dicembre 2026: 254 + 51 self test superati, tastiera compresa. Sull'M5 il
+processore è vero, i dispositivi sono ancora emulati: nessuna macchina ARM completa è
+ancora stata provata.
 
 - [x] **Fase 0** — ambiente di sviluppo (toolchain cross-compilata)
 - [x] **Fase 1** — boot via GRUB/Multiboot, output VGA e seriale
