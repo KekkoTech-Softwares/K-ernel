@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
 #
-# K-ernel toolchain: i686-elf cross-compiler + NASM + QEMU + GRUB + xorriso + GDB.
+# K-ernel toolchain: i686-elf cross-compiler + Rust + NASM + QEMU + GRUB + xorriso + GDB.
 # See guide.md, phase 0.
 
 # amd64 is forced because grub-pc-bin (the x86 BIOS boot images) has no arm64
 # build. On Apple Silicon, Docker Desktop emulates amd64 transparently.
-FROM --platform=linux/amd64 debian:bookworm-slim
+# Pinned by digest: the tag moves whenever Debian republishes it, and a new
+# base throws away the cached GCC build, which takes hours under emulation.
+FROM --platform=linux/amd64 debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171
 
 ARG BINUTILS_VERSION=2.42
 ARG GCC_VERSION=13.2.0
@@ -61,6 +63,25 @@ RUN cd /usr/src/cross \
     && make install-gcc \
     && make install-target-libgcc \
     && cd / && rm -rf /usr/src/cross
+
+# --- Rust, for the parts of kernel/ that parse or own memory ---
+# After GCC on purpose: a new layer here leaves the hours-long ones cached.
+# There is no prebuilt bare-metal i686 target. i586-unknown-linux-gnu is the
+# closest one that ships a compiled libcore, and unlike i686 its libcore has no
+# SSE: the kernel never enables SSE, so one such instruction would be a #UD.
+# Two archives pinned by checksum, no rustup: one compiler, one target, forever
+# the same.
+ARG RUST_VERSION=1.101.0
+ARG RUST_DIST=https://static.rust-lang.org/dist
+ADD --checksum=sha256:e4b015cbd2cc8abd44ab79e97f813e9f6053069ef1cb3093829d2f25e1a6baed \
+    ${RUST_DIST}/rustc-${RUST_VERSION}-x86_64-unknown-linux-gnu.tar.xz /tmp/rust/
+ADD --checksum=sha256:e0c4c022ebc536b4697f76960f4ca646973d723b7ca8b13bf358d3cac046c177 \
+    ${RUST_DIST}/rust-std-${RUST_VERSION}-i586-unknown-linux-gnu.tar.xz /tmp/rust/
+RUN cd /tmp/rust \
+    && for a in *.tar.xz; do tar xf "$a" && rm "$a"; done \
+    && for d in */; do "$d/install.sh" --prefix=/opt/rust --disable-ldconfig; done \
+    && cd / && rm -rf /tmp/rust
+ENV PATH="/opt/rust/bin:${PATH}"
 
 WORKDIR /kernel
 
