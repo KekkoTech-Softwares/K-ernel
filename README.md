@@ -11,7 +11,7 @@ Un kernel a 64 bit per x86-64 e ARMv8 scritto da zero, in Rust.
 
 K-ernel is an operating-system kernel written from scratch. The goal is a
 secure and fast kernel for PCs and servers, with Rust wherever a mistake would
-be a memory bug. It is **pre-alpha** (version 0.3.0, "Leonardo"): not usable
+be a memory bug. It is **pre-alpha** (version 0.4.0, "Leonardo"): not usable
 for real work yet.
 
 It uses no standard library: the code runs *freestanding*, with no operating
@@ -215,7 +215,7 @@ Copyright © 2026 KekkoTech Softwares (Matteo Checcacci).
 
 K-ernel è un kernel di sistema operativo scritto da zero. L'obiettivo è un
 kernel per PC e server, sicuro e veloce, con Rust ovunque un errore sarebbe un
-bug di memoria. È in **pre-alpha** (versione 0.3.0, "Leonardo"): non è ancora
+bug di memoria. È in **pre-alpha** (versione 0.4.0, "Leonardo"): non è ancora
 utilizzabile per lavoro vero.
 
 Non usa alcuna libreria standard: il codice gira *freestanding*, senza nessun
