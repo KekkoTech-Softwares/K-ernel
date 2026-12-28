@@ -3,15 +3,15 @@
 //
 // pmm.rs — physical memory manager: a bitmap with one bit per 4 KiB frame.
 //
-// Do not call it from an interrupt handler: a call that lands in the middle of
-// another one panics, rather than hand the same frame out twice.
+// It can be called from anywhere, interrupt handlers included. A long search
+// keeps interrupts off: ask for many frames at boot, not in a hurry.
 
 use core::ops::Range;
-use core::sync::atomic::{AtomicBool, Ordering};
 
 use super::paging::{kernel_image, phys_to_virt};
 use super::RegionMap;
-use crate::{RacyCell, arch};
+use crate::arch;
+use crate::lock::Lock;
 
 pub const FRAME_SIZE: u64 = 4096;
 
@@ -215,27 +215,8 @@ pub fn place(
     Ok((ram_end, place))
 }
 
-struct Global {
-    busy: AtomicBool,
-    pmm: RacyCell<Pmm<'static>>,
-}
-
-static PMM: Global = Global {
-    busy: AtomicBool::new(false),
-    pmm: RacyCell::new(Pmm::new(&mut [], &mut [])), // nothing to give before init()
-};
-
-/// The only door to the global allocator. On one CPU, finding it busy means an
-/// interrupt handler called in halfway through another call: waiting would
-/// never end, so it panics.
-// ponytail: becomes a real spinlock with interrupts off when SMP arrives.
-fn with<R>(f: impl FnOnce(&mut Pmm<'static>) -> R) -> R {
-    assert!(!PMM.busy.swap(true, Ordering::Acquire), "pmm: called from inside itself");
-    // SAFETY: busy was clear and is now set, so this is the only reference.
-    let result = f(unsafe { &mut *PMM.pmm.get() });
-    PMM.busy.store(false, Ordering::Release);
-    result
-}
+/// Nothing to give before init().
+static PMM: Lock<Pmm<'static>> = Lock::new(Pmm::new(&mut [], &mut []));
 
 /// Takes ownership of the RAM the map describes, and returns where it ends. Once,
 /// at boot. A map that does not hold together panics: guessing which RAM exists
@@ -266,7 +247,7 @@ pub unsafe fn init(map: impl RegionMap, map_bytes: Range<u64>) -> u64 {
         )
     };
 
-    with(|pmm| {
+    PMM.with(|pmm| {
         *pmm = Pmm::new(free, owned);
         pmm.load(map).expect("pmm: malformed memory map");
         for r in taken.iter().chain([&(place..place + bytes)]) {
@@ -280,17 +261,17 @@ pub unsafe fn init(map: impl RegionMap, map_bytes: Range<u64>) -> u64 {
 /// `align` frames (a power of two). The content is whatever was there before:
 /// clear it before anyone less privileged can see it.
 pub fn alloc_contig(count: usize, align: usize) -> Option<u64> {
-    with(|pmm| pmm.alloc(count, align)).map(|frame| frame as u64 * FRAME_SIZE)
+    PMM.with(|pmm| pmm.alloc(count, align)).map(|frame| frame as u64 * FRAME_SIZE)
 }
 
 /// Gives frames back. A double free, an unaligned address or a frame that was
 /// never the allocator's panics here, where the culprit is still on the stack.
 pub fn free_contig(base: u64, count: usize) {
-    if let Err(why) = with(|pmm| pmm.release(base, count)) {
+    if let Err(why) = PMM.with(|pmm| pmm.release(base, count)) {
         panic!("pmm: free of {base:#x}: {why}");
     }
 }
 
 pub fn free_frames() -> usize {
-    with(|pmm| pmm.free_frames())
+    PMM.with(|pmm| pmm.free_frames())
 }

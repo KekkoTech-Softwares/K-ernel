@@ -8,12 +8,15 @@ use core::ops::Range;
 use crate::RacyCell;
 use crate::ktest::Suite;
 
+mod heap;
+mod heap_test;
 pub mod paging;
 mod paging_test;
 pub mod pmm;
 mod pmm_test;
 
-pub const TESTS: &[Suite] = &[("pmm", pmm_test::run), ("paging", paging_test::run)];
+pub const TESTS: &[Suite] =
+    &[("pmm", pmm_test::run), ("paging", paging_test::run), ("heap", heap_test::run)];
 
 /// A piece of the physical address space, as the firmware describes it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,7 +32,8 @@ pub struct Region {
 pub trait RegionMap: Iterator<Item = Result<Region, ()>> + Clone {}
 impl<T: Iterator<Item = Result<Region, ()>> + Clone> RegionMap for T {}
 
-/// Takes over the memory of the machine. Once, at boot. `map_bytes` is where the
+/// Takes over the memory of the machine. Once, at boot; from here on there is a
+/// heap too. `map_bytes` is where the
 /// map itself is.
 ///
 /// # Safety

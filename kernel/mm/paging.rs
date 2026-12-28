@@ -88,6 +88,11 @@ pub fn phys_to_virt(phys: u64, len: u64) -> Option<*mut u8> {
     (phys.checked_add(len)? <= mapped).then_some((DIRECT_MAP + phys) as *mut u8)
 }
 
+/// The other way round, for an address that phys_to_virt() gave.
+pub fn virt_to_phys(at: *mut u8) -> u64 {
+    at as u64 - DIRECT_MAP
+}
+
 fn table(phys: u64) -> *mut Table {
     phys_to_virt(phys, PAGE).expect("paging: table out of reach").cast()
 }

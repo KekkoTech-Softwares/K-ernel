@@ -13,6 +13,8 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 use core::cell::UnsafeCell;
 
 #[cfg(target_arch = "x86_64")]
@@ -27,6 +29,7 @@ mod console;
 mod fdt;
 mod fdt_test;
 mod ktest;
+mod lock;
 mod mm;
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 mod multiboot;

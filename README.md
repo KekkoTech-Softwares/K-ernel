@@ -40,15 +40,16 @@ the hardware what it actually loaded, and tries what must not work.
 | Interrupts     | 8259A                          | GICv3                              |
 | Timer          | 8254                           | generic timer                      |
 | Output         | VGA text, COM1                 | PL011                              |
-| Tried on       | QEMU                           | QEMU `virt`                        |
+| Tried on       | QEMU                           | QEMU `virt`, also on an Apple M5   |
 
-Neither has been tried on real hardware yet.
+On the M5 the processor is real, the devices are still emulated. Neither machine
+has been tried on real hardware from end to end yet.
 
 - [x] **Phase 0** — development environment (cross-compiled toolchain)
 - [x] **Phase 1** — boot via GRUB/Multiboot, VGA and serial output
 - [x] **Phase 2** — GDT and TSS (segmentation)
 - [ ] **Phase 3** — IDT, exceptions and hardware interrupts (timer done, keyboard next)
-- [ ] **Phase 4** — memory management (physical allocator and paging with W^X done; heap next)
+- [ ] **Phase 4** — memory management (physical allocator, paging with W^X and heap done; page-fault handling next)
 - [ ] **Phase 5** — multitasking
 - [ ] **Phase 6** — drivers and filesystem
 
@@ -111,6 +112,19 @@ is QEMU's multiplexer escape, active only when the monitor and the serial port
 share one channel (as with `-nographic`). With `-serial stdio` the serial port
 has the terminal to itself and `Ctrl-C` reaches QEMU as a plain SIGINT.
 
+#### On the CPU of a Mac
+
+An Apple Silicon Mac can run the ARM kernel on its own processor instead of
+emulating one. This needs QEMU on the host (`brew install qemu`); the build stays
+in the container:
+
+```sh
+docker build --platform linux/amd64 -t k-ernel-toolchain docker
+docker run --rm --platform linux/amd64 -v "$PWD":/kernel k-ernel-toolchain make ARCH=aarch64 image
+qemu-system-aarch64 -accel hvf -cpu host -M virt,gic-version=3 \
+    -kernel build/aarch64/kernel.img -display none -serial stdio
+```
+
 #### Debugging with GDB
 
 Run `make debug` in one terminal, then open a second shell in the container
@@ -152,6 +166,8 @@ kernel/multiboot.rs   Memory map of a PC: untrusted input, every length checked
 kernel/fdt.rs         Device tree of an ARM machine: untrusted input as well
 kernel/mm/pmm.rs      Physical memory manager: a bitmap, one bit per 4 KiB frame
 kernel/mm/paging.rs   Page tables, common to the two machines
+kernel/mm/heap.rs     Dynamic memory, behind Box, Vec and the others
+kernel/lock.rs        Data shared with interrupt handlers
 kernel/**/*_test.rs   Self tests, broken maps and forbidden accesses included
 easter-egg/           The first C files of the kernel, as they were written
 grub.cfg              GRUB menu entry to boot the kernel
@@ -245,15 +261,16 @@ deve funzionare.
 | Interrupt      | 8259A                          | GICv3                              |
 | Timer          | 8254                           | timer generico                     |
 | Output         | testo VGA, COM1                | PL011                              |
-| Provato su     | QEMU                           | QEMU `virt`                        |
+| Provato su     | QEMU                           | QEMU `virt`, anche su un Apple M5  |
 
-Nessuno dei due è ancora stato provato su hardware vero.
+Sull'M5 il processore è vero, i dispositivi sono ancora emulati. Nessuna delle due
+macchine è ancora stata provata per intero su hardware vero.
 
 - [x] **Fase 0** — ambiente di sviluppo (toolchain cross-compilata)
 - [x] **Fase 1** — boot via GRUB/Multiboot, output VGA e seriale
 - [x] **Fase 2** — GDT e TSS (segmentazione)
 - [ ] **Fase 3** — IDT, eccezioni e interrupt hardware (timer fatto, poi la tastiera)
-- [ ] **Fase 4** — gestione della memoria (allocatore fisico e paging con W^X fatti; poi l'heap)
+- [ ] **Fase 4** — gestione della memoria (allocatore fisico, paging con W^X e heap fatti; poi la gestione dei page fault)
 - [ ] **Fase 5** — multitasking
 - [ ] **Fase 6** — driver e filesystem
 
@@ -317,6 +334,19 @@ seriale condividono lo stesso canale (come con `-nographic`). Con
 `-serial stdio` la seriale ha il terminale per sé e `Ctrl-C` arriva a QEMU come
 un normale SIGINT.
 
+#### Sulla CPU di un Mac
+
+Un Mac con Apple Silicon può far girare il kernel ARM sul proprio processore,
+invece di emularne uno. Serve QEMU sull'host (`brew install qemu`); la build resta
+nel container:
+
+```sh
+docker build --platform linux/amd64 -t k-ernel-toolchain docker
+docker run --rm --platform linux/amd64 -v "$PWD":/kernel k-ernel-toolchain make ARCH=aarch64 image
+qemu-system-aarch64 -accel hvf -cpu host -M virt,gic-version=3 \
+    -kernel build/aarch64/kernel.img -display none -serial stdio
+```
+
 #### Debug con GDB
 
 Avvia `make debug` in un terminale, poi apri una seconda shell nel container
@@ -358,6 +388,8 @@ kernel/multiboot.rs   Memory map di un PC: input non fidato, ogni lunghezza veri
 kernel/fdt.rs         Device tree di una macchina ARM: anche questo non fidato
 kernel/mm/pmm.rs      Gestore della memoria fisica: una bitmap, un bit per frame da 4 KiB
 kernel/mm/paging.rs   Page table, comuni alle due macchine
+kernel/mm/heap.rs     Memoria dinamica, dietro a Box, Vec e gli altri
+kernel/lock.rs        Dati condivisi con i gestori di interrupt
 kernel/**/*_test.rs   Self test, comprese mappe malformate e accessi vietati
 easter-egg/           I primi file C del kernel, così come furono scritti
 grub.cfg              Voce di menu di GRUB per avviare il kernel
