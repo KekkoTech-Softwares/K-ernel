@@ -55,11 +55,11 @@ pub fn run() {
         (0, _) => kerr!("no self test ran\n"),
         (checks, 0) => {
             kinfo!("all {checks} checks passed ;-)\n");
-            kinfo!("Gibbs' rule 3, don't believe what you're told: double-checked\n");
+            kinfo!("Rule 3: don't believe what you're told. Double-checked.\n");
         }
         (checks, failed) => {
             kerr!("{failed} of {checks} checks FAILED :-(\n");
-            kerr!("the Commissioner will hear about this at Sunday dinner\n");
+            kerr!("the Commissioner will hear about this\n");
         }
     }
     console::set_channels(before);

@@ -14,12 +14,12 @@ use crate::arch;
 use crate::console::{self, Color, kprint};
 
 const EPITAPHS: [&str; 6] = [
-    "WASTED  ******  see you in Vice City",                            // GTA VI
-    "Rule 39: there is no such thing as a coincidence. Read the dump.", // NCIS
-    "The unsub is in the registers above. Garcia is on it.",           // Criminal Minds
-    "7-Adam-15, officer down. Send another boot.",                     // The Rookie
-    "This one goes to the Commissioner's desk.",                       // Blue Bloods
-    "We had a plan. We needed more faith, and more stack.",            // RDR2
+    "WASTED",
+    "Rule 39: there is no such thing as a coincidence.",
+    "The unsub is in the registers above.",
+    "7-Adam-15, requesting backup.",
+    "This one goes to the Commissioner.",
+    "We had a plan.",
 ];
 
 #[panic_handler]

@@ -57,9 +57,6 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
     kprint!("\n");
     console::colored(Color::LightCyan, format_args!("{} v{}\n", version::NAME, version::VERSION));
     kprint!("{}\n{}\n\n", version::COPYRIGHT, version::LICENSE);
-    // A kernel can have favourite shows and games. More of this below, in ktest.rs
-    // and, for those who get that far, in panic.rs.
-    kprint!("Welcome to Leonida. Leonardo got here before GTA VI.\n\n");
 
     // The details go to the serial port only, the verdict everywhere.
     kinfo!("{} self-test is starting...\n", version::NAME);
@@ -69,7 +66,6 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
     kinfo!("memory: {} KiB free\n", pmm::free_frames() as u64 * pmm::FRAME_SIZE / 1024);
 
     arch::irq_enable();
-    kprint!("         \"I have a plan. We just need more memory.\" -- Dutch, probably\n");
     kinfo!("interrupts enabled, timer at {TIMER_HZ} Hz: wheels up in 30\n");
 
     // Seen beating once, or "the timer is installed" is a claim nobody checked:
