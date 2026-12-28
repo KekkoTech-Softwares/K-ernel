@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 /* A PHYSICAL address: a place in real RAM, or in the registers of a PCIe
- * card. 64 bits on every architecture, i686 included: the BARs of a modern
+ * card. 64 bits on every architecture, 32-bit ones included: the BARs of a modern
  * card and the entries of the Multiboot memory map can sit above 4 GiB, and a
  * 32-bit type cannot even name them. */
 typedef uint64_t phys_addr_t;

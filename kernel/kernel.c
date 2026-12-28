@@ -4,9 +4,9 @@
  * kernel.c — the kernel's C entry point.
  *
  * Reached from `_start` (boot.s) once GRUB has loaded the kernel at 1 MiB and
- * switched the CPU to protected mode. C here is "freestanding": no libc, no
- * printf, no malloc, no operating system underneath. Anything used has to be
- * written first.
+ * boot.s has switched the CPU to 64-bit mode. C here is "freestanding": no
+ * libc, no printf, no malloc, no operating system underneath. Anything used has
+ * to be written first.
  */
 
 #include <stdint.h>
@@ -32,7 +32,7 @@
  * driver because it is a policy, not a property of the chip. */
 #define TIMER_HZ 100
 
-void kernel_main(uint32_t magic, uint32_t *mb_info)
+void kernel_main(uint32_t magic, phys_addr_t mb_info)
 {
     serial_init();
     vga_init();
@@ -98,9 +98,8 @@ void kernel_main(uint32_t magic, uint32_t *mb_info)
      *
      * The *rate* is a different question and is not asked here. Measuring it
      * needs a clock outside the machine, so it was measured once by hand
-     * against the host's — roughly 3900 ticks in 39 s, so about 100 Hz, which
-     * is as much precision as timing a serial line through an emulator can
-     * honestly claim — and that is not something every boot has to redo.
+     * against the host's — 2504 ticks in 25.05 s, so 100 Hz — and that is not
+     * something every boot has to redo.
      *
      * The first number printed below is rarely 0, and that is not an
      * off-by-one in the counter: the line above spends more than one tick

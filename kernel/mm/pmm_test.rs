@@ -6,9 +6,8 @@
 // Most of it runs on a private 64-frame allocator: exhaustion and bad frees
 // can be provoked there without touching the memory the kernel lives on.
 
-use super::pmm::{
-    FRAME_SIZE, Pmm, kernel_image, pmm_alloc_contig, pmm_free_contig, pmm_free_frames,
-};
+use super::pmm::{FRAME_SIZE, Pmm, pmm_alloc_contig, pmm_free_contig, pmm_free_frames};
+use crate::arch::kernel_image;
 use crate::kcheck;
 use crate::multiboot::{MemoryMap, Region};
 
@@ -72,16 +71,16 @@ fn test_bitmap() {
     kcheck!(pmm.alloc(65, 1).is_none() && pmm.alloc(usize::MAX, 1).is_none());
 
     kcheck!(pmm.release(6 * FRAME_SIZE, 8).is_ok());
-    kcheck!(pmm.release(6 * FRAME_SIZE, 8) == Err(c"double free"));
-    kcheck!(pmm.release(5 * FRAME_SIZE, 1) == Err(c"frame is reserved"));
-    kcheck!(pmm.release(14 * FRAME_SIZE + 1, 1) == Err(c"unaligned address"));
-    kcheck!(pmm.release(63 * FRAME_SIZE, 2) == Err(c"bad range"));
-    kcheck!(pmm.release(0, 0) == Err(c"bad range"));
-    kcheck!(pmm.release(u64::MAX - 4095, 1) == Err(c"bad range"));
+    kcheck!(pmm.release(6 * FRAME_SIZE, 8) == Err("double free"));
+    kcheck!(pmm.release(5 * FRAME_SIZE, 1) == Err("frame is reserved"));
+    kcheck!(pmm.release(14 * FRAME_SIZE + 1, 1) == Err("unaligned address"));
+    kcheck!(pmm.release(63 * FRAME_SIZE, 2) == Err("bad range"));
+    kcheck!(pmm.release(0, 0) == Err("bad range"));
+    kcheck!(pmm.release(u64::MAX - 4095, 1) == Err("bad range"));
 
     // Half good, half not: nothing changes.
     let before = pmm.free_frames();
-    kcheck!(pmm.release(0, 3) == Err(c"double free") && pmm.free_frames() == before);
+    kcheck!(pmm.release(0, 3) == Err("double free") && pmm.free_frames() == before);
 
     while pmm.alloc(1, 1).is_some() {}
     kcheck!(pmm.free_frames() == 0);

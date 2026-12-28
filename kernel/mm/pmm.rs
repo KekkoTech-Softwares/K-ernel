@@ -5,12 +5,10 @@
 //
 // The C interface, with the contract of each function, is include/pmm.h.
 
-use core::cell::UnsafeCell;
-use core::ffi::{CStr, c_void};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::kpanic;
 use crate::multiboot::MemoryMap;
+use crate::{RacyCell, arch};
 
 pub const FRAME_SIZE: u64 = 4096;
 
@@ -136,21 +134,21 @@ impl<const W: usize> Pmm<W> {
     }
 
     /// All or nothing: every frame is checked before the first one changes.
-    pub fn release(&mut self, base: u64, count: usize) -> Result<(), &'static CStr> {
+    pub fn release(&mut self, base: u64, count: usize) -> Result<(), &'static str> {
         if !base.is_multiple_of(FRAME_SIZE) {
-            return Err(c"unaligned address");
+            return Err("unaligned address");
         }
         let first = Self::frame_index(base / FRAME_SIZE);
         let end = first
             .checked_add(count)
             .filter(|&e| count > 0 && e <= Self::FRAMES)
-            .ok_or(c"bad range")?;
+            .ok_or("bad range")?;
         for f in first..end {
             if !get(&self.owned, f) {
-                return Err(c"frame is reserved");
+                return Err("frame is reserved");
             }
             if get(&self.free, f) {
-                return Err(c"double free");
+                return Err("double free");
             }
         }
         for f in first..end {
@@ -165,21 +163,18 @@ impl<const W: usize> Pmm<W> {
     }
 }
 
-// ponytail: fixed at 4 GiB of frames, all that i686 can address without PAE.
-// 256 KiB of .bss; size it from the map when the kernel goes 64 bit.
+// ponytail: fixed at 4 GiB of frames, as much as boot.s maps; RAM above that is
+// ignored. 256 KiB of .bss. Sized from the map once paging can reach the rest.
 const WORDS: usize = (1 << 20) / 32;
 
 struct Global {
     busy: AtomicBool,
-    pmm: UnsafeCell<Pmm<WORDS>>,
+    pmm: RacyCell<Pmm<WORDS>>,
 }
-
-// SAFETY: pmm is only reached through with(), which lets one caller in.
-unsafe impl Sync for Global {}
 
 static PMM: Global = Global {
     busy: AtomicBool::new(false),
-    pmm: UnsafeCell::new(Pmm::new()),
+    pmm: RacyCell::new(Pmm::new()),
 };
 
 /// The only door to the global allocator. On one CPU, finding it busy means an
@@ -187,44 +182,26 @@ static PMM: Global = Global {
 /// never end, so it panics.
 // ponytail: becomes a real spinlock with interrupts off when SMP arrives.
 fn with<R>(f: impl FnOnce(&mut Pmm<WORDS>) -> R) -> R {
-    assert!(!PMM.busy.swap(true, Ordering::Acquire));
+    assert!(!PMM.busy.swap(true, Ordering::Acquire), "pmm: called from inside itself");
     // SAFETY: busy was clear and is now set, so this is the only reference.
     let result = f(unsafe { &mut *PMM.pmm.get() });
     PMM.busy.store(false, Ordering::Release);
     result
 }
 
-unsafe extern "C" {
-    // Not variables: the linker script gives these two names an address.
-    static kernel_start: u8;
-    static kernel_end: u8;
-}
-
-/// The physical range of the kernel image, .bss and boot stack included.
-pub fn kernel_image() -> (u64, u64) {
-    ((&raw const kernel_start) as u64, (&raw const kernel_end) as u64)
-}
-
 /// # Safety
 /// See `MemoryMap::from_info`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pmm_init(mb_info: *const c_void) {
+pub unsafe extern "C" fn pmm_init(mb_info: u64) {
     // SAFETY: forwarded to the caller, who checked the Multiboot magic.
-    let Some(map) = (unsafe { MemoryMap::from_info(mb_info.cast()) }) else {
-        // SAFETY: no arguments to match.
-        unsafe { kpanic(c"pmm: the bootloader gave no usable memory map".as_ptr()) }
-    };
-    let loaded = with(|pmm| {
-        pmm.load(map)?;
-        let (start, end) = kernel_image();
+    let map = unsafe { MemoryMap::from_info(mb_info) }
+        .expect("pmm: the bootloader gave no usable memory map");
+    with(|pmm| {
+        pmm.load(map).expect("pmm: malformed memory map");
+        let (start, end) = arch::kernel_image();
         pmm.reserve(0, LOW_MEMORY);
         pmm.reserve(start, end - start);
-        Ok::<(), ()>(())
     });
-    if loaded.is_err() {
-        // SAFETY: no arguments to match.
-        unsafe { kpanic(c"pmm: malformed memory map".as_ptr()) }
-    }
 }
 
 #[unsafe(no_mangle)]
@@ -235,12 +212,7 @@ pub extern "C" fn pmm_alloc_contig(count: usize, align: usize) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pmm_free_contig(base: u64, count: usize) {
     if let Err(why) = with(|pmm| pmm.release(base, count)) {
-        // Two halves: kprintf has no 64-bit %x, and a bad address may well be
-        // one that does not fit in 32 bits.
-        let (high, low) = ((base >> 32) as u32, base as u32);
-        // SAFETY: two unsigned ints and a NUL-terminated string, as the format
-        // asks.
-        unsafe { kpanic(c"pmm: free of 0x%08x%08x: %s".as_ptr(), high, low, why.as_ptr()) }
+        panic!("pmm: free of {base:#x}: {why}");
     }
 }
 

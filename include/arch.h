@@ -3,7 +3,7 @@
  *
  * arch.h — the machine-dependent entry point.
  *
- * Every architecture implements arch_init() in its own arch/<arch>/arch.c.
+ * Every architecture implements arch_init() in its own arch/<arch>/.
  * What it does inside is nobody else's business: on x86 it is the GDT, on
  * another target it will be something else entirely.
  */

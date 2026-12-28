@@ -19,11 +19,12 @@
 
 #define PMM_FRAME_SIZE 4096u
 
-/* Reads the Multiboot memory map and takes ownership of the RAM it describes.
+/* Reads the Multiboot memory map and takes ownership of the RAM it describes,
+ * up to 4 GiB. mb_info is the physical address the bootloader left behind.
  * Call it once, and only after checking the Multiboot magic: without it
- * mb_info is a leftover register, not a pointer. A map that does not hold
+ * mb_info is a leftover register, not an address. A map that does not hold
  * together panics: guessing which RAM exists is worse than not booting. */
-void pmm_init(const void *mb_info);
+void pmm_init(phys_addr_t mb_info);
 
 /* count consecutive frames, the first one aligned to align frames (a power of
  * two). Returns 0 when no such run is free — never a valid result, because the

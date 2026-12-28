@@ -12,7 +12,7 @@
 int ktest_run(void);
 
 /* Registers a suite that lives outside kernel/ktest.c — for instance in
- * arch/x86/, where the tests of a machine-specific module belong. Must be
+ * arch/x86_64/, where the tests of a machine-specific module belong. Must be
  * called before ktest_run(): arch_init() does it. */
 void ktest_register(const char * name, void (*fn)(void));
 

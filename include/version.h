@@ -14,8 +14,8 @@
 
 /* Semantic versioning. */
 #define KERNEL_VERSION_MAJOR 0
-#define KERNEL_VERSION_MINOR 2
-#define KERNEL_VERSION_PATCH 2
+#define KERNEL_VERSION_MINOR 3
+#define KERNEL_VERSION_PATCH 0
 #define KERNEL_VERSION_NAME "Leonardo | Milestone 2 | Pre-Alpha"
 
 #define KERNEL_STRINGIFY_(x) #x

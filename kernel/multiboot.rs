@@ -3,6 +3,8 @@
 //
 // multiboot.rs — the memory map GRUB leaves behind, read as untrusted input.
 
+use crate::arch;
+
 /// `flags` bit 6: mmap_length and mmap_addr are valid.
 const FLAG_MMAP: u32 = 1 << 6;
 /// Region type 1 is the only one that means "ordinary RAM, take it".
@@ -27,15 +29,16 @@ impl<'a> MemoryMap<'a> {
         MemoryMap(bytes)
     }
 
-    /// Finds the map from the pointer the bootloader left in ebx.
+    /// Finds the map from the physical address the bootloader left in ebx.
     ///
     /// # Safety
     /// `info` must come from a Multiboot bootloader (magic already checked),
     /// and what it points to must not be written while the map is in use.
-    pub unsafe fn from_info(info: *const u32) -> Option<MemoryMap<'static>> {
-        if info.is_null() || !info.is_aligned() {
+    pub unsafe fn from_info(info: u64) -> Option<MemoryMap<'static>> {
+        if info == 0 || !info.is_multiple_of(4) {
             return None;
         }
+        let info = arch::phys_to_virt(info, 52)? as *const u32;
         // Offsets 0, 44 and 48 of the Multiboot 1 information structure.
         // SAFETY: the caller vouches for the pointer; flags is always present,
         // the other two are read only once it says they are.
@@ -43,15 +46,14 @@ impl<'a> MemoryMap<'a> {
             if info.read() & FLAG_MMAP == 0 {
                 return None;
             }
-            (info.add(11).read() as usize, info.add(12).read() as usize)
+            (info.add(11).read() as usize, info.add(12).read() as u64)
         };
-        if addr == 0 || len == 0 || len > MAX_MAP_BYTES || addr.checked_add(len).is_none() {
+        if addr == 0 || len == 0 || len > MAX_MAP_BYTES {
             return None;
         }
-        // SAFETY: non-null, bounded, does not wrap; u8 has no alignment.
-        Some(MemoryMap(unsafe {
-            core::slice::from_raw_parts(addr as *const u8, len)
-        }))
+        let map = arch::phys_to_virt(addr, len as u64)?;
+        // SAFETY: bounded and mapped; u8 has no alignment.
+        Some(MemoryMap(unsafe { core::slice::from_raw_parts(map, len) }))
     }
 }
 
