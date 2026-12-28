@@ -189,6 +189,11 @@ pub static BREAKPOINT: Breakpoint = Breakpoint {
     handler_flags: AtomicU64::new(0),
 };
 
+/// A page fault the self tests provoke on purpose. Non-zero means the next one
+/// is expected, and execution goes on from there. One shot: taking it disarms it.
+pub static PROBE_RESUME: AtomicU64 = AtomicU64::new(0);
+pub static PROBE_ERROR: AtomicU64 = AtomicU64::new(0);
+
 fn breakpoint(frame: &Frame) {
     let flags: u64;
     // SAFETY: reads the flags, and gives back the stack slot it used.
@@ -231,6 +236,10 @@ fn fatal(f: &Frame, cr2: u64) -> ! {
     kprint!("r12={:016x} r13={:016x} r14={:016x}\n", f.r12, f.r13, f.r14);
     kprint!("r15={:016x} rip={:016x} cr2={cr2:016x}\n", f.r15, f.rip);
     kprint!("cs={:04x} ss={:04x} rflags={:08x} error={:x}\n", f.cs, f.ss, f.rflags, f.error);
+    // A page fault that finds no stack to report itself on arrives as a #DF.
+    if matches!(f.vector, 8 | 14) && gdt::stack_guards().contains(&(cr2 & !0xFFF)) {
+        panic!("kernel stack overflow at {:#x}", f.rip);
+    }
     panic!("unhandled exception {} ({name}) at {:#x}", f.vector, f.rip);
 }
 
@@ -243,7 +252,7 @@ static LINES: RacyCell<[Option<Handler>; pic::LINES]> = RacyCell::new([None; pic
 
 /// Called by isr_common and by nothing else.
 #[unsafe(no_mangle)]
-extern "C" fn isr_dispatch(frame: &Frame) {
+extern "C" fn isr_dispatch(frame: &mut Frame) {
     // First thing: any other fault from here on would overwrite it.
     let cr2: u64;
     // SAFETY: only reads the register.
@@ -253,6 +262,17 @@ extern "C" fn isr_dispatch(frame: &Frame) {
     match vector {
         // A trap: rip is already past the int3, returning goes on.
         3 if BREAKPOINT.expected.swap(false, Ordering::Relaxed) => breakpoint(frame),
+        14 => match PROBE_RESUME.swap(0, Ordering::Relaxed) {
+            0 => fatal(frame, cr2),
+            resume => {
+                PROBE_ERROR.store(frame.error, Ordering::Relaxed);
+                frame.rip = resume;
+                // Or a later #DF would find the address of a stack guard here,
+                // and be taken for a stack overflow.
+                // SAFETY: nothing reads it but the page fault path.
+                unsafe { asm!("mov cr2, {}", in(reg) 0u64, options(nomem, nostack, preserves_flags)) }
+            }
+        },
         0..EXCEPTIONS => fatal(frame, cr2),
         _ => device(vector - pic::VECTOR_BASE),
     }

@@ -9,12 +9,13 @@
 // they take on purpose: their own int3.
 
 use core::arch::asm;
-use core::sync::atomic::Ordering::Relaxed;
+use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 use super::gdt::{self, Tss};
 use super::idt::{self, Gate};
-use super::{DIRECT_MAP, pic, pit};
+use super::{DIRECT_MAP, paging, pic, pit};
 use crate::ktest::kcheck;
+use crate::mm::pmm;
 
 macro_rules! read_register {
     ($name:literal) => {{
@@ -38,7 +39,6 @@ pub fn cpu() {
     // SAFETY: cr3 points to the live table, and the direct map reaches it.
     let entry = |i| unsafe { pml4.add(i).read_volatile() };
     kcheck!(entry(0) == 0); // the null pointer leads nowhere
-    kcheck!(entry(256) >> 63 == 1); // the direct map is not executable
     kcheck!(entry(511) & 1 == 1 && entry(511) >> 63 == 0);
 }
 
@@ -215,4 +215,82 @@ pub fn pit() {
     kcheck!(pit::ticks() == 0); // interrupts are still off
     // Open means irq_register() ran: nothing else opens a line.
     kcheck!(pic::masks() & 1 << pit::IRQ == 0);
+}
+
+/// Runs one instruction that touches `$addr`. The error code of the page fault
+/// it causes, or None if it went through.
+macro_rules! fault {
+    ($insn:literal, $addr:expr) => {{
+        // SAFETY: if it faults, isr_dispatch() resumes at 3; if it does not, a
+        // write puts back the byte it read and a call lands on a ret.
+        unsafe {
+            asm!(
+                "lea {tmp}, [rip + 3f]",
+                "mov [{resume}], {tmp}",
+                "mov {sp}, rsp",
+                $insn,
+                "3:",
+                "mov rsp, {sp}", // a call that faults has already pushed
+                tmp = out(reg) _,
+                sp = out(reg) _,
+                resume = in(reg) idt::PROBE_RESUME.as_ptr(),
+                addr = in(reg) $addr,
+                out("al") _,
+            );
+        }
+        // Still armed: nothing happened.
+        let armed = idt::PROBE_RESUME.swap(0, Relaxed) != 0;
+        (!armed).then(|| idt::PROBE_ERROR.load(Relaxed))
+    }};
+}
+
+fn read(addr: u64) -> Option<u64> {
+    fault!("mov al, [{addr}]", addr)
+}
+fn write(addr: u64) -> Option<u64> {
+    fault!("mov al, [{addr}]\nmov [{addr}], al", addr)
+}
+/// There must be a `ret` at `addr`.
+fn execute(addr: u64) -> Option<u64> {
+    fault!("call {addr}", addr)
+}
+
+pub fn paging() {
+    static RET: AtomicU8 = AtomicU8::new(0xC3); // in .data
+    // Error codes: 1 = the page is there and forbids it, 2 = write, 0x10 =
+    // instruction fetch.
+    let (text, rodata, data) = paging::sections();
+    let direct = |virt: u64| virt - 0xFFFF_FFFF_8000_0000 + 0xFFFF_8000_0000_0000;
+
+    kcheck!(read(text).is_none() && write(text) == Some(3));
+    kcheck!(read(rodata).is_none() && write(rodata) == Some(3));
+    kcheck!(write(data).is_none());
+    kcheck!(execute(RET.as_ptr() as u64) == Some(0x11));
+    // The same bytes, from the other side.
+    kcheck!(read(direct(text)).is_none() && write(direct(text)) == Some(3));
+    kcheck!(write(direct(data - 1)) == Some(3) && write(direct(data)).is_none());
+    kcheck!(execute(direct(RET.as_ptr() as u64)) == Some(0x11));
+
+    kcheck!(read(0) == Some(0));
+    kcheck!(read(0xFFFF_FFFF_8010_0000) == Some(0)); // the boot code is gone
+    let guards = gdt::stack_guards();
+    kcheck!(guards.iter().all(|&g| read(g) == Some(0) && write(g + 4096).is_none()));
+    kcheck!(guards.iter().all(|&g| g % 4096 == 0));
+
+    // Everything there is, in case the addresses above were lucky ones.
+    let (mut pages, mut bad) = (0, 0);
+    paging::for_each_page(|entry| {
+        pages += 1;
+        let write_and_execute = entry & 1 << 1 != 0 && entry & 1 << 63 == 0;
+        let user = entry & 1 << 2 != 0;
+        bad += (write_and_execute || user) as u32;
+    });
+    kcheck!(pages >= 2048 && bad == 0);
+
+    // RAM above 4 GiB, where there is any: aligned to 4 GiB, and 0 is not free.
+    if let Some(high) = pmm::alloc_contig(1, 1 << 20) {
+        kcheck!(high >= 1 << 32);
+        kcheck!(super::phys_to_virt(high, 4096).is_some_and(|p| write(p as u64).is_none()));
+        pmm::free_contig(high, 1);
+    }
 }

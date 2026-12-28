@@ -6,7 +6,7 @@
 // Most of it runs on a private 64-frame allocator: exhaustion and bad frees
 // can be provoked there without touching the memory the kernel lives on.
 
-use super::pmm::{FRAME_SIZE, Pmm, alloc_contig, free_contig, free_frames};
+use super::pmm::{FRAME_SIZE, Pmm, alloc_contig, free_contig, free_frames, place};
 use crate::arch::kernel_image;
 use crate::ktest::kcheck;
 use crate::multiboot::{MemoryMap, Region};
@@ -41,14 +41,15 @@ fn test_map() {
         b[0..4].copy_from_slice(&size.to_le_bytes());
         let mut map = MemoryMap::new(&b);
         kcheck!(map.next() == Some(Err(())) && map.next().is_none());
-        kcheck!(Pmm::<2>::new().load(MemoryMap::new(&b)).is_err());
+        kcheck!(Pmm::new(&mut [0; 2], &mut [0; 2]).load(MemoryMap::new(&b)).is_err());
     }
 
     // Reserved first, available on top of it: the reservation still wins. The
     // lengths that overflow a u64 must saturate, not wrap.
     let first = put(&mut b, 20, 0x2000, 0x1001, 2);
     let used = first + put(&mut b[first..], 20, 1, u64::MAX, 1);
-    let mut pmm = Pmm::<2>::new();
+    let (mut free, mut owned) = ([0; 2], [0; 2]);
+    let mut pmm = Pmm::new(&mut free, &mut owned);
     kcheck!(pmm.load(MemoryMap::new(&b[..used])).is_ok());
     // 64 frames, minus frame 0 (partly RAM) and frames 2 and 3 (reserved).
     kcheck!(pmm.free_frames() == 61);
@@ -56,7 +57,8 @@ fn test_map() {
 }
 
 fn test_bitmap() {
-    let mut pmm = Pmm::<2>::new();
+    let (mut free, mut owned) = ([0; 2], [0; 2]);
+    let mut pmm = Pmm::new(&mut free, &mut owned);
     kcheck!(pmm.alloc(1, 1).is_none()); // nothing declared, nothing given
 
     pmm.add(0, 64 * FRAME_SIZE);
@@ -87,6 +89,27 @@ fn test_bitmap() {
     kcheck!(pmm.release(20 * FRAME_SIZE, 1).is_ok() && pmm.alloc(1, 1) == Some(20));
 }
 
+/// Where the bitmap goes, on a map with something in every wrong place.
+fn test_place() {
+    let mut b = [0u8; 96];
+    let mut used = put(&mut b, 20, 0, 0x5000, 1); // too short once 0-0x4000 is taken
+    used += put(&mut b[used..], 20, 0x10_0800, 0x10_0000, 1);
+    used += put(&mut b[used..], 20, 0x10_1000, 0x1001, 2);
+    used += put(&mut b[used..], 20, 0x1_0000_0000, 0x1000_0000, 1);
+    let map = MemoryMap::new(&b[..used]);
+    let taken = [0..0x4000, 0x10_4000..0x10_4001];
+
+    // Past the reserved record, then past the second taken range.
+    let found = place(&map, 1 << 32, |_| 0x2000, &taken);
+    kcheck!(found == Ok((0x1_1000_0000, Some(0x10_5000))));
+    // One page fits in what is left of the first region.
+    kcheck!(place(&map, 1 << 32, |_| 0x1000, &taken).unwrap().1 == Some(0x4000));
+    // Only the last region is big enough, and it is beyond the limit.
+    kcheck!(place(&map, 1 << 32, |_| 0x20_0000, &taken).unwrap().1.is_none());
+    kcheck!(place(&map, 1 << 33, |_| 0x20_0000, &taken).unwrap().1 == Some(1 << 32));
+    kcheck!(place(&MemoryMap::new(&b[..used - 1]), 1 << 32, |_| 1, &taken).is_err());
+}
+
 /// The real allocator, on the real map.
 fn test_global() {
     let (start, end) = kernel_image();
@@ -113,5 +136,6 @@ fn test_global() {
 pub fn run() {
     test_map();
     test_bitmap();
+    test_place();
     test_global();
 }

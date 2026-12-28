@@ -4,8 +4,9 @@
 // console.rs — everything the kernel prints passes through here.
 //
 // Formatting is core::fmt's job. This file decides where the text goes, and in
-// which colour. It holds no buffer, so it can be used at any moment: from an
-// interrupt, or from a panic in the middle of another message.
+// which colour. It holds no buffer, and keeps interrupts off while it is inside
+// a device, so it can be used at any moment: from an interrupt handler, or from
+// a panic in the middle of another message.
 
 use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicU8, Ordering};
@@ -52,34 +53,39 @@ pub struct Console;
 impl Write for Console {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         for b in s.bytes() {
+            // One byte at a time: a long text over a slow serial line must not
+            // keep the timer waiting.
+            let irq = arch::irq_save();
             if has(SCREEN) {
                 arch::screen_put(b);
             }
             if has(SERIAL) {
                 arch::serial_put(b);
             }
+            arch::irq_restore(irq);
         }
         Ok(())
     }
 }
 
-fn serial_only(s: &str) {
+fn change_color(screen: Color, serial: &str) {
+    let irq = arch::irq_save();
+    arch::screen_color(screen as u8);
     if has(SERIAL) {
-        s.bytes().for_each(arch::serial_put);
+        serial.bytes().for_each(arch::serial_put);
     }
+    arch::irq_restore(irq);
 }
 
 pub fn set_color(color: Color) {
-    arch::screen_color(color as u8);
-    serial_only(color.ansi());
+    change_color(color, color.ansi());
 }
 
 /// Prints in one colour, then goes back to the normal one.
 pub fn colored(color: Color, text: fmt::Arguments) {
     set_color(color);
     let _ = Console.write_fmt(text); // write_str() above never fails
-    arch::screen_color(Color::LightGrey as u8);
-    serial_only("\x1b[0m");
+    change_color(Color::LightGrey, "\x1b[0m");
 }
 
 macro_rules! kprint {

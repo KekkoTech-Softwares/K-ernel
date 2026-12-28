@@ -29,7 +29,8 @@ fn panic(info: &PanicInfo) -> ! {
         if let Some(l) = info.location() {
             kprint!(" [{}:{}]", l.file(), l.line());
         }
-        kprint!("\n");
+        // Easter egg, after everything useful has been said. Six stars.
+        kprint!("\n\nWASTED  ******  see you in Vice City\n");
     }
 
     // A loop, because an NMI wakes the CPU up even with interrupts off.

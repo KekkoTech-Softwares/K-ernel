@@ -67,9 +67,23 @@ static TSS: RacyCell<Tss> = RacyCell::new(Tss {
     iomap_base: size_of::<Tss>() as u16,
 });
 
-#[repr(C, align(16))]
-struct Stacks([[u8; IST_STACK_SIZE]; IST_STACKS]);
-static STACKS: RacyCell<Stacks> = RacyCell::new(Stacks([[0; IST_STACK_SIZE]; IST_STACKS]));
+/// The guard is the page a stack that is too deep runs into: paging.rs leaves
+/// it unmapped.
+#[repr(C, align(4096))]
+struct Stack {
+    guard: [u8; 4096],
+    body: [u8; IST_STACK_SIZE],
+}
+const _: () = assert!(size_of::<Stack>() == 4096 + IST_STACK_SIZE);
+static STACKS: RacyCell<[Stack; IST_STACKS]> =
+    RacyCell::new([const { Stack { guard: [0; 4096], body: [0; IST_STACK_SIZE] } }; IST_STACKS]);
+
+/// The page below each of the kernel's stacks.
+pub fn stack_guards() -> [u64; 1 + IST_STACKS] {
+    let ist = STACKS.get() as u64;
+    let size = size_of::<Stack>() as u64;
+    [(&raw const boot_stack_guard) as u64, ist, ist + size, ist + 2 * size]
+}
 
 /// What lgdt, lidt, sgdt and sidt read and write.
 #[repr(C, packed)]
@@ -81,6 +95,7 @@ const _: () = assert!(size_of::<TablePointer>() == 10);
 
 unsafe extern "C" {
     static boot_stack_top: u8;
+    static boot_stack_guard: u8;
 }
 
 pub fn init() {
@@ -91,7 +106,7 @@ pub fn init() {
         tss.rsp[0] = (&raw const boot_stack_top) as u64;
         let stacks = STACKS.get() as u64;
         for i in 0..IST_STACKS {
-            tss.ist[i] = stacks + ((i + 1) * IST_STACK_SIZE) as u64; // they grow down
+            tss.ist[i] = stacks + ((i + 1) * size_of::<Stack>()) as u64; // they grow down
         }
 
         let base = TSS.get() as u64;

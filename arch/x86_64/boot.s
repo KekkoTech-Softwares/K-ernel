@@ -40,6 +40,7 @@ _start:
     cmp edx, (1 << 29) | (1 << 20)
     jne no_long_mode
 
+    // Good enough to reach Rust, where paging.rs builds the real ones.
     // Physical 0-4 GiB in 2 MiB pages, reached through three doors:
     //   PML4[0]    identity: only until the jump below, then removed
     //   PML4[256]  0xFFFF800000000000: all of it, never executable
@@ -123,7 +124,9 @@ early_stack:        .skip 64        // one far return, nothing more
 early_stack_top:
 
 .section .bss.stack, "aw", @nobits
-.balign 16
+.balign 4096
+.global boot_stack_guard
+boot_stack_guard:   .skip 0x1000    // left unmapped by paging.rs
 boot_stack:         .skip 0x8000    // 32 KiB
 .global boot_stack_top
 boot_stack_top:

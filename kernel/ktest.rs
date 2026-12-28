@@ -41,7 +41,8 @@ fn totals() -> (u32, u32) {
 /// Details on the serial port only, the verdict on every channel.
 pub fn run() {
     let before = console::set_channels(console::SERIAL);
-    kprint!("\n---- self tests ----\n");
+    // Easter egg, and the reason why this file exists: NCIS, Gibbs' rule number 3.
+    kprint!("\n---- self tests (rule 3: don't believe what you're told, double-check) ----\n");
     for (name, suite) in arch::TESTS.iter().chain(mm::TESTS) {
         let (checks, failed) = totals();
         kprint!("{name:<10}");

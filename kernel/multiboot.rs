@@ -3,6 +3,8 @@
 //
 // multiboot.rs — the memory map GRUB leaves behind, read as untrusted input.
 
+use core::ops::Range;
+
 use crate::arch;
 
 /// `flags` bit 6: mmap_length and mmap_addr are valid.
@@ -33,8 +35,9 @@ impl<'a> MemoryMap<'a> {
     ///
     /// # Safety
     /// `info` must come from a Multiboot bootloader (magic already checked),
-    /// and what it points to must not be written while the map is in use.
-    pub unsafe fn from_info(info: u64) -> Option<MemoryMap<'static>> {
+    /// and what it points to must not be written while the map is in use: the
+    /// physical range to stay away from is the second thing returned.
+    pub unsafe fn from_info(info: u64) -> Option<(MemoryMap<'static>, Range<u64>)> {
         if info == 0 || !info.is_multiple_of(4) {
             return None;
         }
@@ -53,7 +56,8 @@ impl<'a> MemoryMap<'a> {
         }
         let map = arch::phys_to_virt(addr, len as u64)?;
         // SAFETY: bounded and mapped; u8 has no alignment.
-        Some(MemoryMap(unsafe { core::slice::from_raw_parts(map, len) }))
+        let map = MemoryMap(unsafe { core::slice::from_raw_parts(map, len) });
+        Some((map, addr..addr + len as u64))
     }
 }
 

@@ -46,12 +46,12 @@ extern "C" fn kernel_main(magic: u32, mb_info: u64) -> ! {
     // address is just whatever was left in a register.
     assert!(magic == BOOTLOADER_MAGIC, "not booted through Multiboot: magic {magic:#010x}");
     // SAFETY: the magic is right.
-    unsafe { pmm::init(mb_info) };
+    unsafe { mm::init(mb_info) };
 
     kinfo!("{} is starting...\n", version::NAME);
     kprint!("\n");
     console::colored(Color::LightCyan, format_args!("{} v{}\n", version::NAME, version::VERSION));
-    kprint!("{}\n\n\n", version::COPYRIGHT);
+    kprint!("{}\n{}\n\n", version::COPYRIGHT, version::LICENSE);
 
     // The details go to the serial port only, the verdict everywhere.
     kinfo!("{} self-test is starting...\n", version::NAME);

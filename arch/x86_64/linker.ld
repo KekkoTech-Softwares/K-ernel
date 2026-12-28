@@ -37,18 +37,21 @@ SECTIONS
 
     .text : AT(ADDR(.text) - KERNEL_BASE) ALIGN(4K)
     {
+        text_start = .;
         *(.text .text.*)
     }
 
     .rodata : AT(ADDR(.rodata) - KERNEL_BASE) ALIGN(4K)
     {
+        rodata_start = .;   /* paging.rs gives each part its own permissions */
         *(.rodata .rodata.*)
+        *(.got .got.*)      /* function pointers, and nobody writes them */
     }
 
     .data : AT(ADDR(.data) - KERNEL_BASE) ALIGN(4K)
     {
+        data_start = .;
         *(.data .data.*)
-        *(.got .got.*)
     }
 
     .bss : AT(ADDR(.bss) - KERNEL_BASE) ALIGN(4K)
@@ -57,6 +60,7 @@ SECTIONS
         *(.bss .bss.*)
     }
 
+    . = ALIGN(4K);
     kernel_end = .;
 
     /* A section not listed above could be placed after kernel_end, in RAM the
