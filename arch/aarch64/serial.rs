@@ -60,6 +60,15 @@ pub fn listen() {
     // SAFETY: what init() was given. Two interrupts: the FIFO is filling up, or
     // there is something in it and the line has gone quiet.
     unsafe {
+        // What came during the boot goes: a new byte raises the request only if it
+        // finds the FIFO empty, so one left in there would silence the port for
+        // good. Bounded, as below.
+        for _ in 0..1024 {
+            if base.add(FLAGS).read_volatile() & RECEIVE_EMPTY != 0 {
+                break;
+            }
+            base.add(DATA).read_volatile();
+        }
         base.add(INTERRUPT_CLEAR).write_volatile(0x7FF);
         base.add(INTERRUPT_MASK).write_volatile(1 << 4 | 1 << 6);
     }

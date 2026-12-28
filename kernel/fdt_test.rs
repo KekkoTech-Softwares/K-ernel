@@ -4,7 +4,7 @@
 // fdt_test.rs — boot self tests for the device tree parser, on a tree built by
 // hand and then broken in every way we could think of.
 
-use crate::fdt::Fdt;
+use crate::fdt::{self, Fdt};
 use crate::ktest::kcheck;
 use crate::mm::Region;
 
@@ -122,6 +122,15 @@ pub fn run() {
     kcheck!(uart("arm,primecell") == Some(Ok(0x7000..0x7100)));
     kcheck!(uart("arm,pl01").is_none());
     kcheck!(fdt.device("arm,pl011").and_then(|n| n.gic_interrupt()) == Some(37));
+    let interrupt = |kind, n| {
+        let bytes = words([kind, n, 4]);
+        fdt::gic_interrupt(bytes.as_flattened())
+    };
+    kcheck!(interrupt(0, 0) == Some(32) && interrupt(0, 987) == Some(1019));
+    kcheck!(interrupt(0, 988).is_none() && interrupt(0, u32::MAX).is_none());
+    kcheck!(interrupt(1, 11) == Some(27) && interrupt(1, 15) == Some(31));
+    kcheck!(interrupt(1, 16).is_none() && interrupt(2, 0).is_none());
+    kcheck!(fdt::gic_interrupt(&[0; 7]).is_none());
 
     let strings = len - STRINGS.len().next_multiple_of(4);
     // Cut anywhere, it is refused or reports an error: it never looks whole.

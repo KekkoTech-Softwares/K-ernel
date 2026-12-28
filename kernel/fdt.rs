@@ -158,16 +158,18 @@ impl<'a> Node<'a> {
         Regs { bytes: self.reg, cells: self.cells }
     }
 
-    /// The first interrupt, as a GIC numbers them: shared lines start at 32,
-    /// private ones at 16.
     pub fn gic_interrupt(&self) -> Option<u32> {
-        let first = match u32_at(self.interrupts, 0)? {
-            0 => 32,
-            1 => 16,
-            _ => return None,
-        };
-        let line = u32_at(self.interrupts, 4)?.checked_add(first)?;
-        (line < 1020).then_some(line)
+        gic_interrupt(self.interrupts)
+    }
+}
+
+/// The first interrupt of an `interrupts` property, as a GIC numbers them: shared
+/// lines start at 32, private ones at 16.
+pub fn gic_interrupt(interrupts: &[u8]) -> Option<u32> {
+    match (u32_at(interrupts, 0)?, u32_at(interrupts, 4)?) {
+        (0, n @ 0..988) => Some(32 + n),
+        (1, n @ 0..16) => Some(16 + n),
+        _ => None,
     }
 }
 
