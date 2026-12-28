@@ -9,6 +9,7 @@ use core::sync::atomic::Ordering::Relaxed;
 
 use super::{exception, gic as controller, timer as clock};
 use crate::ktest::kcheck;
+use crate::mm::paging;
 
 macro_rules! read_register {
     ($name:literal) => {{
@@ -24,7 +25,12 @@ pub fn cpu() {
     let sctlr = read_register!("sctlr_el1");
     kcheck!(sctlr & 0x1005 == 0x1005); // MMU, both caches
     kcheck!(sctlr & 1 << 19 != 0); // WXN: writable is never executable
-    kcheck!(read_register!("tcr_el1") & 1 << 7 != 0); // no lower half
+    // The debug channel is closed to programs. Asked here and not by one of them,
+    // because old versions of QEMU let it through all the same.
+    kcheck!(read_register!("mdscr_el1") & 1 << 12 != 0 && read_register!("tpidrro_el0") == 0);
+    // The lower half belongs to programs, and none is running: nothing is there.
+    let programs = read_register!("ttbr0_el1") & 0xFFFF_FFFF_F000;
+    kcheck!([0, 0x40_0000, 0x7FFF_FFFF_F000].iter().all(|&at| paging::lookup(programs, at).is_none()));
     kcheck!(read_register!("mair_el1") & 0xFFFF == 0x04FF);
     kcheck!(read_register!("ttbr1_el1") >> 48 == 1); // away from the ASID of boot.s
     kcheck!(read_register!("cpacr_el1") >> 20 & 3 == 0); // FP traps

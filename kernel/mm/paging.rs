@@ -38,13 +38,23 @@ pub enum Access {
     Data,
     /// Registers: no caching, no speculation.
     Device,
+    /// The same three, for programs.
+    UserCode,
+    UserReadOnly,
+    UserData,
+}
+
+impl Access {
+    fn is_user(self) -> bool {
+        matches!(self, Access::UserCode | Access::UserReadOnly | Access::UserData)
+    }
 }
 
 /// What an entry of a table turns out to be.
 pub enum Entry {
     Absent,
     Table(u64),
-    Page { write: bool, execute: bool, user: bool },
+    Page { phys: u64, write: bool, execute: bool, user: bool },
 }
 
 /// Why touching an address failed.
@@ -73,7 +83,7 @@ pub fn sections() -> (u64, u64, u64) {
 }
 
 /// The physical address of something inside the kernel image.
-fn image_phys(virt: u64) -> u64 {
+pub fn image_phys(virt: u64) -> u64 {
     virt - KERNEL_BASE + arch::load_address()
 }
 
@@ -98,17 +108,28 @@ fn table(phys: u64) -> *mut Table {
     phys_to_virt(phys, PAGE).expect("paging: table out of reach").cast()
 }
 
-fn new_table() -> u64 {
-    let phys = pmm::alloc_contig(1, 1).expect("paging: no memory for the page tables");
+/// A frame full of zeroes.
+pub fn new_table() -> Option<u64> {
+    let phys = pmm::alloc_contig(1, 1)?;
     arch::flush_cache(table(phys).cast(), PAGE);
     // SAFETY: a whole frame, just allocated: nobody else has it.
     unsafe { table(phys).write_volatile([0; 512]) }
-    phys
+    Some(phys)
 }
 
-/// Maps one page, creating the tables on the way. Mapping something twice is a
-/// bug, and panics.
-fn map(root: u64, virt: u64, phys: u64, access: Access, huge: bool) {
+/// The bytes of a frame.
+pub fn frame(phys: u64) -> *mut [u8; PAGE as usize] {
+    table(phys).cast()
+}
+
+/// Maps one page, creating the tables on the way. Refuses to map something twice.
+pub fn map(
+    root: u64,
+    virt: u64,
+    phys: u64,
+    access: Access,
+    huge: bool,
+) -> Result<(), &'static str> {
     let (size, last) = if huge { (HUGE_PAGE, 21) } else { (PAGE, 12) };
     assert!(virt.is_multiple_of(size) && phys.is_multiple_of(size));
     let mut current = root;
@@ -123,28 +144,66 @@ fn map(root: u64, virt: u64, phys: u64, access: Access, huge: bool) {
                 // SAFETY: a live reference. Volatile, here and below: the CPU reads
                 // these on its own, and the order matters to it.
                 unsafe { (slot as *mut u64).write_volatile(entry::page(phys, access, huge)) }
-                return;
+                return Ok(());
             }
             Entry::Absent => {
-                let phys = new_table();
+                let phys = new_table().ok_or("no memory left")?;
                 // The CPU must see it empty before it sees it at all, or it would
                 // follow whatever the frame had in it.
                 entry::publish();
                 // SAFETY: as above.
-                unsafe { (slot as *mut u64).write_volatile(entry::table(phys)) }
+                unsafe { (slot as *mut u64).write_volatile(entry::table(phys, access.is_user())) }
                 phys
             }
             Entry::Table(phys) if !last => phys,
-            _ => panic!("paging: {virt:#x} is already mapped"),
+            _ => return Err("two things in the same place"),
         };
         shift -= 9;
+    }
+}
+
+/// What is at `virt`, or None if nothing is.
+pub fn lookup(root: u64, virt: u64) -> Option<Entry> {
+    let mut current = root;
+    for level in (0..4).rev() {
+        // SAFETY: a table of the tree at `root`, that its owner is not changing.
+        let slot = unsafe { (*table(current))[(virt >> (12 + 9 * level)) as usize % 512] };
+        match entry::decode(slot, level == 0) {
+            Entry::Absent => return None,
+            Entry::Table(phys) => current = phys,
+            page => return Some(page),
+        }
+    }
+    None
+}
+
+/// Gives back the memory of a program, and its tables. The kernel's half stays.
+pub fn free_user(root: u64) {
+    fn walk(phys: u64, level: u32, entries: usize) {
+        for i in 0..entries {
+            // SAFETY: a table nobody is using any more, the CPU included.
+            match entry::decode(unsafe { (*table(phys))[i] }, level == 1) {
+                Entry::Absent => {}
+                Entry::Table(next) => walk(next, level - 1, 512),
+                Entry::Page { phys, .. } => pmm::free_contig(phys, 1),
+            }
+        }
+        pmm::free_contig(phys, 1);
+    }
+    walk(root, 4, 256);
+}
+
+/// map(), for the kernel itself, which cannot do without.
+fn must_map(root: u64, virt: u64, phys: u64, access: Access, huge: bool) {
+    if let Err(why) = map(root, virt, phys, access, huge) {
+        panic!("paging: {virt:#x}: {why}");
     }
 }
 
 /// Adds a page of data to the tables in use, where there is none.
 pub fn map_data(virt: u64, phys: u64) {
     static ONE_AT_A_TIME: Lock<()> = Lock::new(());
-    ONE_AT_A_TIME.with(|_| map(entry::root(), virt, phys, Access::Data, false));
+    ONE_AT_A_TIME.with(|_| must_map(entry::root(), virt, phys, Access::Data, false));
     entry::publish();
 }
 
@@ -155,7 +214,7 @@ fn overlap(a: &Range<u64>, b: &Range<u64>) -> bool {
 /// Builds the tables and moves to them. Once, at boot, after the PMM: `ram_end`
 /// is where RAM ends.
 pub fn init(ram: impl RegionMap, ram_end: u64) {
-    let root = new_table();
+    let root = new_table().expect("paging: no memory for the page tables");
     let (text, rodata, data) = sections();
     let end = (&raw const kernel_end) as u64;
 
@@ -169,7 +228,7 @@ pub fn init(ram: impl RegionMap, ram_end: u64) {
             v if v < data => Access::ReadOnly,
             _ => Access::Data,
         };
-        map(root, virt, image_phys(virt), access, false);
+        must_map(root, virt, image_phys(virt), access, false);
     }
 
     // RAM, and only RAM: the CPU may read ahead wherever memory is mapped, and
@@ -188,7 +247,7 @@ pub fn init(ram: impl RegionMap, ram_end: u64) {
     for start in (0..ram_end).step_by(HUGE_PAGE as usize) {
         let block = start..start + HUGE_PAGE;
         if is_ram(&block) && !overlap(&block, &read_only) {
-            map(root, DIRECT_MAP + start, start, Access::Data, true);
+            must_map(root, DIRECT_MAP + start, start, Access::Data, true);
             continue;
         }
         if start >= arch::ALWAYS_MAPPED && !regions().any(|(at, _)| overlap(&at, &block)) {
@@ -196,14 +255,14 @@ pub fn init(ram: impl RegionMap, ram_end: u64) {
         }
         for phys in block.step_by(PAGE as usize).filter(|&p| is_ram(&(p..p + PAGE))) {
             let access = if read_only.contains(&phys) { Access::ReadOnly } else { Access::Data };
-            map(root, DIRECT_MAP + phys, phys, access, false);
+            must_map(root, DIRECT_MAP + phys, phys, access, false);
         }
     }
 
     let mut end = ram_end;
     for device in arch::devices() {
         for phys in device.clone().step_by(PAGE as usize) {
-            map(root, DIRECT_MAP + phys, phys, Access::Device, false);
+            must_map(root, DIRECT_MAP + phys, phys, Access::Device, false);
         }
         end = end.max(device.end);
     }

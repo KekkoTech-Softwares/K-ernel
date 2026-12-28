@@ -137,7 +137,8 @@ pub fn idt() {
             18 => 3, // machine check
             _ => 0,
         };
-        g.flags == 0x8E // present, DPL 0, clears IF
+        // Present, clears IF, DPL 0 but for the one that programs call.
+        g.flags == if v == 48 { 0xEE } else { 0x8E }
             && g.selector == 0x08
             && g.ist == ist
             && g.target() == idt::stub_address(v)
@@ -235,8 +236,8 @@ pub fn keyboard() {
     kcheck!(typed(&[0x2A, 0x36, 0xAA, 0x1E, 0xB6, 0x1E]) == "Aa");
     // Caps Lock: letters only, and shift turns it round.
     kcheck!(typed(&[0x3A, 0xBA, 0x1E, 0x02, 0x2A, 0x1E, 0x02]) == "A1a!");
-    // Arrows write nothing, not even the digits they share a code with.
-    kcheck!(typed(&[0xE0, 0x48, 0xE0, 0xC8, 0x48]) == "8");
+    // Arrows are not the digits they share a code with, and most write nothing.
+    kcheck!(typed(&[0xE0, 0x48, 0xE0, 0xC8, 0x48, 0xE0, 0x50, 0xE0, 0x4B]) == "\u{F700}8\u{F701}");
     // The shift some keys pretend to press, and the keypad's slash.
     kcheck!(typed(&[0xE0, 0x2A, 0x1E, 0xE0, 0x35]) == "a/");
     // Pause, then a letter.
@@ -247,6 +248,8 @@ pub fn keyboard() {
     // AltGr, with Shift too, until it is released. On its own it writes nothing.
     kcheck!(typed_on(1, &[0xE0, 0x38, 0x27, 0x28, 0x1E, 0x2A, 0x1A, 0xE0, 0xB8, 0xAA, 0x1E]) == "@#{a");
     kcheck!(typed(&[0x56, 0x0C, 0x35]) == "\\-/");
+
+    kcheck!(typed(&[0x1D, 0x2E, 0x1E, 0x9D, 0x2E]) == "\x03c");
 
     let guess = |codes: &[u8]| {
         let mut decoder = Decoder::new();

@@ -6,7 +6,7 @@
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::idt::irq_register;
-use super::io::outb_wait;
+use super::io::{inb, outb, outb_wait};
 use crate::console::kerr;
 
 pub const IRQ: usize = 0;
@@ -62,6 +62,26 @@ pub fn init(hz: u32) {
         outb_wait(CHANNEL_0, high);
     }
     irq_register(IRQ, tick); // opens the line too
+}
+
+/// Waits with the CPU busy, for when there are no interrupts yet. On channel 2, the
+/// one of the speaker, which has a switch and can be read: channel 0 is not touched.
+pub fn wait_ms(ms: u32) {
+    const GATE: u16 = 0x61; // bit 0 starts the count, bit 1 is the speaker, bit 5 the end
+    for _ in 0..ms.div_ceil(50) {
+        let [low, high] = ((BASE_HZ / 20) as u16).to_le_bytes(); // 50 ms: 55 is the most
+        // SAFETY: a count from there to zero, once, in silence. Bounded, should there
+        // be no such chip: each read takes about a microsecond.
+        unsafe {
+            outb(GATE, inb(GATE) & !0b11);
+            outb_wait(COMMAND, 0xB0); // channel 2, low byte then high byte, mode 0
+            outb_wait(0x42, low);
+            outb_wait(0x42, high);
+            outb(GATE, inb(GATE) & !0b10 | 1);
+            (0..1_000_000).find(|_| inb(GATE) & 1 << 5 != 0);
+            outb(GATE, inb(GATE) & !0b11);
+        }
+    }
 }
 
 /// Ticks since init().

@@ -13,10 +13,13 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::gdt::{self, TablePointer};
 use super::{pic, pit};
-use crate::{RacyCell, task};
+use crate::task::{self, Outcome};
+use crate::{RacyCell, syscall};
 use crate::console::{self, Color, kprint};
 
-pub const STUBS: usize = pic::VECTOR_BASE + pic::LINES;
+/// After the exceptions and the lines of the PIC: how programs call the kernel.
+pub const SYSCALL: usize = pic::VECTOR_BASE + pic::LINES;
+pub const STUBS: usize = SYSCALL + 1;
 const EXCEPTIONS: usize = 32;
 pub const STUB_SIZE: usize = 16;
 
@@ -54,6 +57,11 @@ global_asm!(
     "push r11", "push r12", "push r13", "push r14", "push r15",
     // The interrupted code may have left DF set, and the ABI promises it clear.
     "cld",
+    // AC on, it would lift the ban on touching the memory of programs (SMAP), and
+    // a program can turn it on for itself.
+    "pushfq",
+    "and dword ptr [rsp], 0xFFFBFFFF",
+    "popfq",
     "mov rdi, rsp",
     // The CPU aligned rsp to 16 before pushing; 5 + 2 + 15 slots keep it so.
     "call isr_dispatch",
@@ -105,9 +113,11 @@ pub struct Gate {
 }
 const _: () = assert!(size_of::<Gate>() == 16);
 
-/// Present, DPL 0, interrupt gate: entering it clears IF. DPL 0 on all of them,
-/// so ring 3 will not be able to forge an exception with `int n`.
+/// Present, DPL 0, interrupt gate: entering it clears IF. DPL 0 on all of them but
+/// one, so ring 3 is not able to forge an exception with `int n`.
 const GATE_FLAGS: u8 = 0x8E;
+/// The same, open to ring 3.
+const GATE_FLAGS_USER: u8 = 0xEE;
 
 impl Gate {
     const ABSENT: Gate = Gate {
@@ -152,6 +162,9 @@ pub fn init() {
         let idt = &mut *IDT.get();
         for (vector, gate) in idt.iter_mut().enumerate().take(STUBS) {
             *gate = Gate::new(stub_address(vector), ist_for(vector));
+            if vector == SYSCALL {
+                gate.flags = GATE_FLAGS_USER;
+            }
         }
         let pointer = TablePointer {
             limit: (size_of::<[Gate; GATES]>() - 1) as u16,
@@ -260,6 +273,10 @@ extern "C" fn isr_dispatch(frame: &mut Frame) {
     unsafe { asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack, preserves_flags)) }
 
     let vector = frame.vector as usize;
+    if frame.cs & 3 != 0 {
+        from_user(frame, cr2);
+        return;
+    }
     match vector {
         // A trap: rip is already past the int3, returning goes on.
         3 if BREAKPOINT.expected.swap(false, Ordering::Relaxed) => breakpoint(frame),
@@ -276,6 +293,58 @@ extern "C" fn isr_dispatch(frame: &mut Frame) {
         },
         0..EXCEPTIONS => fatal(frame, cr2),
         _ => device(vector - pic::VECTOR_BASE),
+    }
+}
+
+/// Something happened while a program was running, or it asked for something.
+fn from_user(frame: &mut Frame, cr2: u64) {
+    match frame.vector as usize {
+        SYSCALL => {
+            super::irq_enable();
+            (frame.rax, frame.rdx) = syscall::dispatch(frame.rax, frame.rdi, frame.rsi);
+            super::irq_disable();
+        }
+        // These are about the machine, whoever was running.
+        2 | 8 | 18 => fatal(frame, cr2),
+        // The cause is not removed, so there is no going back to it: the program
+        // ends here.
+        vector @ 0..EXCEPTIONS => task::end_program(Outcome::Fault {
+            what: NAMES[vector],
+            at: frame.rip,
+            address: (vector == 14).then_some(cr2),
+        }),
+        vector => device(vector - pic::VECTOR_BASE),
+    }
+    task::leave_kernel();
+    // Arithmetic and direction flags are the program's own. The rest is not: iretq
+    // would believe us on the privilege for the I/O ports.
+    frame.rflags = frame.rflags & 0xCD5 | 0x202;
+}
+
+/// Starts a program, on the CPU as it would find it at the start of a function, and
+/// with nothing of the kernel's in the registers.
+///
+/// # Safety
+/// The current task is a program, its memory is in use, and nothing on this stack is
+/// needed any more.
+pub unsafe fn enter_user(entry: u64, stack: u64, argument: u64) -> ! {
+    super::irq_disable();
+    // SAFETY: the five values iretq wants. The flags are a constant: interrupts on
+    // and nothing else.
+    unsafe {
+        asm!(
+            "push {ss}", "push rcx", "push 0x202", "push {cs}", "push rdx",
+            "xor eax, eax", "xor ebx, ebx", "xor ecx, ecx", "xor edx, edx", "xor esi, esi",
+            "xor ebp, ebp", "xor r8d, r8d", "xor r9d, r9d", "xor r10d, r10d", "xor r11d, r11d",
+            "xor r12d, r12d", "xor r13d, r13d", "xor r14d, r14d", "xor r15d, r15d",
+            "iretq",
+            ss = const gdt::USER_DATA,
+            cs = const gdt::USER_CODE,
+            in("rcx") stack - 8, // as after a call
+            in("rdx") entry,
+            in("rdi") argument,
+            options(noreturn),
+        )
     }
 }
 

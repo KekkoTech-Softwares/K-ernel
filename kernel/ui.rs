@@ -21,6 +21,33 @@ const HEIGHT: usize = 25;
 /// Rows of header().
 const HEADER: usize = 5;
 
+/// The first thing on the screen.
+const TITLE: &str = r"
+                   _  __                                 _
+                  | |/ /         ___  _ __  _ __    ___ | |
+                  | ' /  _____  / _ \| '__|| '_ \  / _ \| |
+                  | . \ |_____||  __/| |   | | | ||  __/| |
+                  |_|\_\        \___||_|   |_| |_| \___||_|
+";
+const MAKER: &str = r"
+          _  __ _____  _  __ _  __  ___   _____  _____   ____  _   _
+         | |/ /| ____|| |/ /| |/ / / _ \ |_   _|| ____| / ___|| | | |
+         | ' / |  _|  | ' / | ' / | | | |  | |  |  _|  | |    | |_| |
+         | . \ | |___ | . \ | . \ | |_| |  | |  | |___ | |___ |  _  |
+         |_|\_\|_____||_|\_\|_|\_\ \___/   |_|  |_____| \____||_| |_|
+";
+
+/// Shows them for as long as it takes to read them, then the screen is empty again.
+/// A terminal keeps them above the boot.
+pub fn splash() {
+    kprint!("\n\n\n");
+    console::colored(Color::LightCyan, format_args!("{TITLE}"));
+    kprint!("\n{:^WIDTH$}\n", "Coded with passion by");
+    console::colored(Color::LightRed, format_args!("{MAKER}\n"));
+    arch::wait_ms(1500);
+    arch::screen_clear();
+}
+
 /// Made again every time it is shown.
 type Page = (&'static str, fn() -> String);
 
@@ -85,13 +112,21 @@ pub fn row(what: &str, value: &str) -> String {
     format!("  {what:<12}{value}\n")
 }
 
+/// An amount of memory in the three units, rounded down.
+pub fn size(kib: u64) -> String {
+    let (mib, gib) = (kib * 10 / 1024, kib * 100 / (1024 * 1024));
+    let (tenths, hundredths) = (mib % 10, gib % 100);
+    format!("{kib} KiB = {}.{tenths} MiB = {}.{hundredths:02} GiB", mib / 10, gib / 100)
+}
+
 pub fn memory() -> String {
     let (total, free) = (pmm::total_kib(), pmm::free_kib());
     let used = total.saturating_sub(free);
     let percent = used * 100 / total.max(1);
     row("in use", &format!("{} {percent}%", bar(used, total, 40)))
-        + &row("", &format!("{used} KiB out of {total}"))
-        + &row("free", &format!("{free} KiB free"))
+        + &row("", &size(used))
+        + &row("free", &size(free))
+        + &row("total", &size(total))
 }
 
 /// Days, hours, minutes and seconds.
@@ -176,6 +211,10 @@ pub fn test() {
     kcheck!(bar(1, 4, 8) == "██░░░░░░" && bar(0, 4, 2) == "░░" && bar(4, 4, 2) == "██");
     kcheck!(bar(1, 1000, 3) == "█░░" && bar(9, 4, 2) == "██" && bar(0, 0, 2) == "░░");
     kcheck!(clock(93_784) == (1, 2, 3, 4) && clock(86_399) == (0, 23, 59, 59));
+
+    kcheck!(size(1536) == "1536 KiB = 1.5 MiB = 0.00 GiB");
+    kcheck!(size(3 << 20) == "3145728 KiB = 3072.0 MiB = 3.00 GiB");
+    kcheck!(size(1_100_000) == "1100000 KiB = 1074.2 MiB = 1.04 GiB");
 
     let long = "x".repeat(200);
     let page = fit(&format!("\n\na\n{long}\n"), 4);

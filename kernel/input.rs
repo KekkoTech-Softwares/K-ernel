@@ -7,6 +7,7 @@
 // them out when it has time. Nobody vouches for what is in there.
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use crate::console::kprint;
 use crate::ktest::kcheck;
@@ -15,7 +16,7 @@ use crate::{TIMER_HZ, arch, task};
 
 const SIZE: usize = 256;
 /// More than this on one line is not taken: with the prompt, it fits the screen.
-const LINE: usize = 76;
+const LINE: usize = 68;
 
 struct Queue {
     bytes: [u8; SIZE],
@@ -83,15 +84,64 @@ impl Utf8 {
     }
 }
 
+/// Two keys that are no character, with numbers Unicode leaves to whoever wants them.
+pub const UP: char = '\u{F700}';
+pub const DOWN: char = '\u{F701}';
+
+const ESCAPE: char = '\x1b';
+
+/// Terminals send the arrows as an escape, a bracket and a letter. Those two become
+/// one key each, and every other sequence disappears.
+#[derive(Clone, Copy, PartialEq)]
+enum Sequence {
+    None,
+    /// An escape, and nothing else so far.
+    Started,
+    /// After the bracket. `bare`: nothing since.
+    Inside { bare: bool },
+}
+
+impl Sequence {
+    fn feed(&mut self, c: char) -> Option<char> {
+        let before = core::mem::replace(self, Sequence::None);
+        match (before, c) {
+            (_, ESCAPE) => *self = Sequence::Started,
+            (Sequence::Started, '[' | 'O') => *self = Sequence::Inside { bare: true },
+            (Sequence::Inside { .. }, ' '..='?') => *self = Sequence::Inside { bare: false },
+            (Sequence::Inside { bare: true }, 'A') => return Some(UP),
+            (Sequence::Inside { bare: true }, 'B') => return Some(DOWN),
+            (Sequence::Inside { .. }, '@'..='~') => {}
+            _ => return Some(c),
+        }
+        None
+    }
+}
+
+struct Reader {
+    utf8: Utf8,
+    sequence: Sequence,
+    /// When the last byte came.
+    last: u64,
+}
+
 /// What was typed, if anything.
 pub fn read() -> Option<char> {
-    static UTF8: Lock<Utf8> = Lock::new(Utf8::new());
-    while let Some(byte) = QUEUE.with(Queue::pop) {
-        if let Some(c) = UTF8.with(|u| u.feed(byte)) {
-            return Some(c);
+    static READER: Lock<Reader> =
+        Lock::new(Reader { utf8: Utf8::new(), sequence: Sequence::None, last: 0 });
+    READER.with(|r| {
+        while let Some(byte) = QUEUE.with(Queue::pop) {
+            r.last = arch::timer_ticks();
+            if let Some(c) = r.utf8.feed(byte).and_then(|c| r.sequence.feed(c)) {
+                return Some(c);
+            }
         }
-    }
-    None
+        // Nothing followed for a while: it was the Esc key.
+        let alone = r.sequence == Sequence::Started && arch::timer_ticks() > r.last + 2;
+        alone.then(|| {
+            r.sequence = Sequence::None;
+            ESCAPE
+        })
+    })
 }
 
 /// Drops what is waiting to be read: a queue's worth, not whatever keeps coming.
@@ -150,30 +200,60 @@ pub fn choose_keymap() {
 /// Characters past ASCII that can be typed: the ones a PC screen can show.
 pub const EXTRA: &str = "àèéìòùç°§£";
 
+/// Something to show, and not a command for the terminal.
+pub fn is_text(c: char) -> bool {
+    matches!(c, ' '..='~') || EXTRA.contains(c)
+}
+
 #[derive(Debug, PartialEq)]
 enum Echo {
     Nothing,
     Character(char),
     Erase,
     NewLine,
+    /// Another line altogether, in place of one with so many characters.
+    Replace(usize),
 }
 
-/// The line being typed.
-pub struct Line(String);
+/// How many old lines are kept.
+const HISTORY: usize = 32;
+
+/// The line being typed, and the ones before it.
+pub struct Line {
+    text: String,
+    /// The oldest first.
+    history: Vec<String>,
+    /// Which one is being looked at: past the end is the new one...
+    at: usize,
+    /// ...that waits here in the meantime.
+    draft: String,
+}
 
 impl Line {
     pub const fn new() -> Self {
-        Line(String::new())
+        Line { text: String::new(), history: Vec::new(), at: 0, draft: String::new() }
+    }
+
+    fn show(&mut self, at: usize) -> Echo {
+        let shown = self.text.chars().count();
+        if self.at == self.history.len() {
+            self.draft = core::mem::take(&mut self.text);
+        }
+        self.at = at;
+        self.text = self.history.get(at).unwrap_or(&self.draft).clone();
+        Echo::Replace(shown)
     }
 
     fn feed(&mut self, c: char) -> Echo {
         match c {
             '\n' => Echo::NewLine,
-            '\x08' if self.0.pop().is_some() => Echo::Erase,
+            UP if self.at > 0 => self.show(self.at - 1),
+            DOWN if self.at < self.history.len() => self.show(self.at + 1),
+            '\x08' if self.text.pop().is_some() => Echo::Erase,
             // Printable ones only: an escape sequence would be obeyed by the
             // terminal at the other end.
-            _ if (matches!(c, ' '..='~') || EXTRA.contains(c)) && self.0.chars().count() < LINE => {
-                self.0.push(c);
+            _ if is_text(c) && self.text.chars().count() < LINE => {
+                self.text.push(c);
                 Echo::Character(c)
             }
             _ => Echo::Nothing,
@@ -186,6 +266,10 @@ impl Line {
             Echo::Nothing => {}
             Echo::Character(c) => kprint!("{c}"),
             Echo::Erase => kprint!("\x08 \x08"),
+            Echo::Replace(shown) => {
+                (0..shown).for_each(|_| kprint!("\x08 \x08"));
+                kprint!("{}", self.text);
+            }
             Echo::NewLine => {
                 kprint!("\n");
                 return true;
@@ -194,9 +278,17 @@ impl Line {
         false
     }
 
-    /// The line, leaving an empty one.
+    /// The line, leaving an empty one. This one can be found again with the arrows.
     pub fn take(&mut self) -> String {
-        core::mem::take(&mut self.0)
+        let text = core::mem::take(&mut self.text);
+        if !text.trim().is_empty() && self.history.last() != Some(&text) {
+            if self.history.len() == HISTORY {
+                self.history.remove(0);
+            }
+            self.history.push(text.clone());
+        }
+        self.at = self.history.len();
+        text
     }
 }
 
@@ -224,7 +316,32 @@ pub fn test() {
     kcheck!(line.feed('\x08') == Echo::Nothing);
     kcheck!(line.feed('\x1B') == Echo::Nothing && line.feed('\u{9B}') == Echo::Nothing);
     kcheck!(line.feed('\u{E8}') == Echo::Character('\u{E8}') && line.feed('\x08') == Echo::Erase);
-    kcheck!((0..76).all(|_| line.feed('a') != Echo::Nothing) && line.feed('a') == Echo::Nothing);
-    kcheck!(line.feed('\n') == Echo::NewLine && line.take().len() == 76);
+    kcheck!((0..68).all(|_| line.feed('a') != Echo::Nothing) && line.feed('a') == Echo::Nothing);
+    kcheck!(line.feed('\n') == Echo::NewLine && line.take().len() == 68);
     kcheck!(line.feed('\x08') == Echo::Nothing);
+
+    let keys = |text: &str| {
+        let mut sequence = Sequence::None;
+        text.chars().filter_map(|c| sequence.feed(c)).collect::<String>()
+    };
+    kcheck!(keys("a\x1b[Ab\x1bOBc") == "a\u{F700}b\u{F701}c");
+    // The others vanish whole, and do not take a new line with them.
+    kcheck!(keys("\x1b[31mx\x1b[1;5Ay\x1b[3~z\x1b[12\nw") == "xyz\nw");
+
+    let mut line = Line::new();
+    let mut enter = |text: &str| {
+        text.chars().for_each(|c| {
+            line.feed(c);
+        });
+        line.take()
+    };
+    kcheck!(enter("\u{F700}\u{F701}one") == "one"); // nothing to go back to yet
+    kcheck!(enter("two") == "two" && enter("two") == "two" && enter("  ") == "  ");
+    kcheck!(enter("\u{F700}\u{F700}") == "one"); // two is there once, blanks are not
+    kcheck!(enter("\u{F700}\u{F700}\u{F700}\u{F700}\u{F700}") == "one"); // stops at the first
+    kcheck!(enter("dra\u{F700}\u{F700}\u{F701}\u{F701}\u{F701}ft") == "draft"); // still there
+    kcheck!(enter("\u{F700}s\x08\x08s") == "drafs"); // changed, and the old one is not
+    kcheck!(enter("\u{F700}\u{F700}") == "draft");
+    (0..100).for_each(|i| drop(enter(&alloc::format!("{i}"))));
+    kcheck!(line.history.len() == 32 && line.history[31] == "99");
 }

@@ -30,13 +30,16 @@ use crate::mm::RegionMap;
 use crate::mm::paging::phys_to_virt;
 
 pub use entry::phys_limit;
+pub use exception::enter_user;
 pub use serial::put as serial_put;
 pub use switch::{prepare_stack, switch};
-pub use timer::{init as timer_init, ticks as timer_ticks};
+pub use timer::{init as timer_init, ticks as timer_ticks, wait_ms};
 
 global_asm!(include_str!("boot.s"));
 
 pub const NAME: &str = "ARMv8-A";
+/// How ELF files call this machine.
+pub const ELF_MACHINE: u16 = 183;
 pub const DEVICES: &str = "PL011 serial port, GICv3, generic timer";
 
 pub const TESTS: &[Suite] = &[
@@ -220,6 +223,43 @@ pub unsafe fn init(device_tree: u64, load_address: u64) -> (impl RegionMap, Rang
     }
 
     (tree.regions(), device_tree..device_tree + size as u64)
+}
+
+/// Closes to programs what they have no business with, and turns on what the CPU has to
+/// keep the kernel from touching their memory by mistake (PAN).
+pub fn protect() {
+    let (memory, debug): (u64, u64);
+    // SAFETY: the lower half is empty from here on, and the kernel is not in it. The
+    // rest only takes something away from programs: caches, timers, counters.
+    unsafe {
+        entry::enter(None);
+        asm!(
+            "mrs {t}, tcr_el1", "bic {t}, {t}, #(1 << 7)", "msr tcr_el1, {t}", "isb",
+            // UCI, SPAN, nTWE, nTWI, UCT, DZE, UMA. SPAN off: PAN on at every exception.
+            "mrs {t}, sctlr_el1", "bic {t}, {t}, {no}", "msr sctlr_el1, {t}",
+            "msr cntkctl_el1, xzr",
+            "isb",
+            "mrs {m}, id_aa64mmfr1_el1",
+            "mrs {d}, id_aa64dfr0_el1",
+            t = out(reg) _,
+            m = out(reg) memory,
+            d = out(reg) debug,
+            no = in(reg) 1u64 << 26 | 1 << 23 | 1 << 18 | 1 << 16 | 1 << 15 | 1 << 14 | 1 << 9,
+        );
+        if memory >> 20 & 0xF != 0 {
+            asm!(".inst 0xD500419F"); // msr pan, #1
+        }
+        // The debug channel, and what the firmware left in a register they can read.
+        asm!("msr mdscr_el1, {}", "msr tpidrro_el0, xzr", in(reg) 1u64 << 12);
+        let processor: u64;
+        asm!("mrs {}, id_aa64pfr0_el1", out(reg) processor);
+        if processor >> 44 & 0xF != 0 {
+            asm!("msr S3_3_C13_C2_3, xzr"); // AMUSERENR_EL0: activity counters
+        }
+        if !matches!(debug >> 8 & 0xF, 0 | 0xF) {
+            asm!("msr pmuserenr_el0, xzr");
+        }
+    }
 }
 
 /// Whatever can be typed on: here, the serial port. After the self tests, which

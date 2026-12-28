@@ -6,6 +6,7 @@
 # Bare metal, no floating point registers. The linker leaves .bss out of the file:
 # boot.s clears it.
 RUSTFLAGS += --target aarch64-unknown-none-softfloat
+USER_RUSTFLAGS += --target aarch64-unknown-none-softfloat
 
 CHECK = true
 

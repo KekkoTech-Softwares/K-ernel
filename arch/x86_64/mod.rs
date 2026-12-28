@@ -8,7 +8,7 @@
 // reach a port or a descriptor even by mistake.
 
 use alloc::string::String;
-use core::arch::x86_64::__cpuid;
+use core::arch::x86_64::{__cpuid, __cpuid_count};
 use core::arch::{asm, global_asm};
 use core::ops::Range;
 
@@ -33,8 +33,9 @@ use crate::multiboot::MemoryMap;
 
 pub use entry::phys_limit;
 pub use gdt::{boot_stack as boot_stack_top, kernel_stack, stack_guards};
+pub use idt::enter_user;
 pub use keyboard::{KEYMAPS, guess_keymap, keymap, set_keymap};
-pub use pit::{init as timer_init, ticks as timer_ticks};
+pub use pit::{init as timer_init, ticks as timer_ticks, wait_ms};
 pub use serial::put as serial_put;
 pub use switch::{prepare_stack, switch};
 pub use vga::{init as screen_clear, fix as screen_fix, home as screen_home, page as screen_page, put as screen_put, set_color as screen_color};
@@ -42,6 +43,8 @@ pub use vga::{init as screen_clear, fix as screen_fix, home as screen_home, page
 global_asm!(include_str!("boot.s"));
 
 pub const NAME: &str = "x86-64";
+/// How ELF files call this machine.
+pub const ELF_MACHINE: u16 = 62;
 pub const DEVICES: &str = "VGA screen, serial port, PS/2 keyboard, 8254 timer";
 
 pub const TESTS: &[Suite] = &[
@@ -127,6 +130,43 @@ pub fn reboot() {
     let nothing = [0u16; 5];
     // SAFETY: nothing runs after this.
     unsafe { asm!("lidt [{}]", "int3", in(reg) &nothing, options(noreturn)) }
+}
+
+/// Turns on what the CPU has to keep the kernel away from the memory of programs: it
+/// never executes it (SMEP) nor touches it by mistake (SMAP). And programs do not get
+/// to know where the kernel's tables are (UMIP).
+///
+/// The control registers are written whole: what the firmware left on is not ours to
+/// trust. The x87, MMX and SSE registers in particular must stay closed, because no
+/// task switch saves them: a program would read what another one left there.
+pub fn protect() {
+    // SAFETY: each closes something the kernel does not use. NT, AC and IOPL off;
+    // CR0: EM, MP and NE on, TS off; CR4: PAE and nothing else; the two fast ways
+    // into the kernel, sysenter and syscall, lead nowhere.
+    unsafe {
+        asm!("push 2", "popfq");
+        asm!(
+            "mov {t}, cr0", "or {t}, 0x26", "and {t}, -9", "mov cr0, {t}",
+            "mov {t:e}, 0x20", "mov cr4, {t}",
+            t = out(reg) _,
+        );
+        asm!("wrmsr", in("ecx") 0x174, in("eax") 0, in("edx") 0);
+        asm!(
+            "rdmsr", "and eax, -2", "wrmsr",
+            in("ecx") 0xC000_0080u32, out("eax") _, out("edx") _,
+        );
+    }
+    let features = if __cpuid(0).eax >= 7 { __cpuid_count(7, 0) } else { return };
+    let bits = [
+        (features.ebx >> 7 & 1, 20),
+        (features.ebx >> 20 & 1, 21),
+        (features.ecx >> 2 & 1, 11),
+    ];
+    let wanted = bits.iter().fold(0u64, |all, &(has, bit)| all | (has as u64) << bit);
+    // SAFETY: only what the CPU says it has; the kernel does none of those things.
+    unsafe {
+        asm!("mov {t}, cr4", "or {t}, {w}", "mov cr4, {t}", t = out(reg) _, w = in(reg) wanted);
+    }
 }
 
 /// Whatever can be typed on. After the self tests, which want no surprises.

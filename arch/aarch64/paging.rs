@@ -5,7 +5,7 @@
 
 use core::arch::asm;
 
-use crate::mm::paging::{Access, Entry};
+use crate::mm::paging::{Access, Entry, image_phys};
 
 const VALID: u64 = 1 << 0;
 /// Set in tables, and in pages of the last level. Clear in a 2 MiB block.
@@ -17,6 +17,8 @@ const READ_ONLY: u64 = 1 << 7;
 const INNER_SHAREABLE: u64 = 3 << 8;
 /// Without it the first access faults.
 const ACCESSED: u64 = 1 << 10;
+/// Belongs to one address space: enter() makes the CPU forget these.
+const NOT_GLOBAL: u64 = 1 << 11;
 const NO_EXECUTE: u64 = 1 << 53;
 /// Not from ring 3 either, whatever the page is.
 const NO_EXECUTE_USER: u64 = 1 << 54;
@@ -32,7 +34,7 @@ pub fn phys_limit() -> u64 {
     1 << bits
 }
 
-pub fn table(phys: u64) -> u64 {
+pub fn table(phys: u64, _user: bool) -> u64 {
     phys | VALID | NOT_BLOCK
 }
 
@@ -42,8 +44,14 @@ pub fn page(phys: u64, access: Access, huge: bool) -> u64 {
         Access::ReadOnly => READ_ONLY | NO_EXECUTE | INNER_SHAREABLE,
         Access::Data => NO_EXECUTE | INNER_SHAREABLE,
         Access::Device => NO_EXECUTE | DEVICE,
+        Access::UserCode => USER | READ_ONLY | NO_EXECUTE | INNER_SHAREABLE,
+        Access::UserReadOnly => USER | READ_ONLY | NO_EXECUTE | INNER_SHAREABLE,
+        Access::UserData => USER | NO_EXECUTE | INNER_SHAREABLE,
     };
-    phys | flags | NO_EXECUTE_USER | ACCESSED | VALID | if huge { 0 } else { NOT_BLOCK }
+    let flags = flags
+        | if access == Access::UserCode { 0 } else { NO_EXECUTE_USER }
+        | if flags & USER != 0 { NOT_GLOBAL } else { 0 };
+    phys | flags | ACCESSED | VALID | if huge { 0 } else { NOT_BLOCK }
 }
 
 /// `last`: the entry comes from the last level, where NOT_BLOCK means nothing.
@@ -52,6 +60,7 @@ pub fn decode(entry: u64, last: bool) -> Entry {
         Entry::Absent
     } else if last || entry & NOT_BLOCK == 0 {
         Entry::Page {
+            phys: entry & ADDRESS,
             write: entry & READ_ONLY == 0,
             execute: entry & (NO_EXECUTE | NO_EXECUTE_USER) != NO_EXECUTE | NO_EXECUTE_USER,
             user: entry & USER != 0,
@@ -66,6 +75,49 @@ pub fn decode(entry: u64, last: bool) -> Entry {
 pub fn publish() {
     // SAFETY: two barriers.
     unsafe { asm!("dsb ishst", "isb", options(nostack, preserves_flags)) }
+}
+
+/// Before running code that was just written: the CPU reads it through another cache.
+pub fn publish_code(code: &[u8]) {
+    super::flush_cache(code.as_ptr(), code.len() as u64);
+    // SAFETY: only forgets instructions already read.
+    unsafe { asm!("ic iallu", "dsb nsh", "isb", options(nostack, preserves_flags)) }
+}
+
+#[repr(C, align(4096))]
+struct Empty([u64; 512]);
+/// The lower half when no program is running.
+static EMPTY: Empty = Empty([0; 512]);
+
+/// The kernel's half has tables of its own.
+pub fn share_kernel(_new: u64) {}
+
+/// Moves to the memory of a program, or away from all of them.
+///
+/// # Safety
+/// The program's tables stay alive for as long as they are in use.
+pub unsafe fn enter(space: Option<u64>) {
+    let wanted = space.unwrap_or(image_phys(&raw const EMPTY as u64));
+    let current: u64;
+    // ponytail: every program is ASID 1, so moving forgets the last one's pages. One
+    // number each, when there are enough programs for it to show.
+    // SAFETY: nothing of the kernel's is in the lower half.
+    unsafe {
+        asm!("mrs {}, ttbr0_el1", out(reg) current, options(nomem, nostack));
+        if current != wanted {
+            asm!(
+                "dsb ishst",
+                "msr ttbr0_el1, {}",
+                "isb",
+                "tlbi aside1, {}",
+                "dsb nsh",
+                "isb",
+                in(reg) wanted,
+                in(reg) 1u64 << 48,
+                options(nostack, preserves_flags),
+            );
+        }
+    }
 }
 
 /// # Safety

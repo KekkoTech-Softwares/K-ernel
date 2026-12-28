@@ -75,3 +75,15 @@ pub fn init(hz: u32) {
 pub fn ticks() -> u64 {
     TICKS.load(Ordering::Relaxed)
 }
+
+/// Waits with the CPU busy, for when there are no interrupts yet.
+pub fn wait_ms(ms: u32) {
+    let now = || {
+        let now: u64;
+        // SAFETY: only reads the counter.
+        unsafe { asm!("isb", "mrs {}, cntvct_el0", out(reg) now, options(nostack)) }
+        now
+    };
+    let start = now();
+    while now().wrapping_sub(start) < frequency() / 1000 * ms as u64 {}
+}

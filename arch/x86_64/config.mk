@@ -6,6 +6,7 @@
 # Bare metal: no operating system, no SSE, no red zone. The "kernel" code model is
 # for code linked in the top 2 GiB, see linker.ld.
 RUSTFLAGS += --target x86_64-unknown-none -C code-model=kernel
+USER_RUSTFLAGS += --target x86_64-unknown-none -C code-model=small
 
 # A kernel GRUB cannot recognise fails here, not in GRUB.
 CHECK = grub-file --is-x86-multiboot $(KERNEL) || (echo "ERROR: missing Multiboot header" && false)

@@ -7,7 +7,7 @@ use alloc::boxed::Box;
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-use super::gdt;
+use super::{entry, gdt};
 use crate::ktest::kcheck;
 
 // Only what a function must preserve: the caller has already saved the rest. A task
@@ -32,11 +32,13 @@ unsafe extern "C" {
 ///
 /// # Safety
 /// Interrupts are off. `load` was saved here, or made by prepare_stack(), and is
-/// used once.
-pub unsafe fn switch(save: *mut u64, load: u64, stack_top: u64) {
+/// used once. `space` is the memory of the program it belongs to, if any, and lives as
+/// long as it does.
+pub unsafe fn switch(save: *mut u64, load: u64, stack_top: u64, space: Option<u64>) {
     // SAFETY: interrupts are off, per the caller.
     unsafe {
         gdt::set_kernel_stack(stack_top);
+        entry::enter(space);
         switch_stacks(save, load);
     }
 }

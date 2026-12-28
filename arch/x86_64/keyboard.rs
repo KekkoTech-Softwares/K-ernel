@@ -101,12 +101,16 @@ impl Decoder {
             (0xE1, _) => self.skip = 2,
             (_, 0x1D) => self.control = pressed,
             (_, 0x38) if extended => self.alt_gr = pressed,
-            // Of the extended ones only these write: Enter and / of the keypad.
+            (0x48, _) if extended => return Some(input::UP),
+            (0x50, _) if extended => return Some(input::DOWN),
+            // Of the other extended ones only these write: Enter and / of the keypad.
             // The others include shifts that nobody pressed.
             _ if extended && !matches!(key, 0x1C | 0x35) => {}
             (_, 0x2A) => self.left_shift = pressed,
             (_, 0x36) => self.right_shift = pressed,
             (0x3A, _) => self.caps_lock = !self.caps_lock,
+            // Ctrl-C, as terminals send it.
+            (0x2E, _) if self.control && !self.alt_gr => return Some('\x03'),
             _ if pressed && (!self.control || self.alt_gr) => {
                 match key {
                     0x0C => self.guess = Some(0),

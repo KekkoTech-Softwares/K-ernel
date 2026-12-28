@@ -7,6 +7,7 @@ use alloc::boxed::Box;
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
+use super::entry;
 use crate::ktest::kcheck;
 
 // Only what a function must preserve: the caller has already saved the rest. A task
@@ -44,12 +45,16 @@ unsafe extern "C" {
 ///
 /// # Safety
 /// Interrupts are off. `load` was saved here, or made by prepare_stack(), and is
-/// used once.
-pub unsafe fn switch(save: *mut u64, load: u64, _stack_top: u64) {
+/// used once. `space` is the memory of the program it belongs to, if any, and lives as
+/// long as it does.
+pub unsafe fn switch(save: *mut u64, load: u64, _stack_top: u64, space: Option<u64>) {
     // An exception from user mode lands on the kernel's own stack pointer, which is
     // this one: there is nobody else to tell.
     // SAFETY: per the caller.
-    unsafe { switch_stacks(save, load) }
+    unsafe {
+        entry::enter(space);
+        switch_stacks(save, load);
+    }
 }
 
 /// A stack that looks as if switch() had been called at the start of `entry`.

@@ -14,6 +14,7 @@ pub mod paging;
 mod paging_test;
 pub mod pmm;
 mod pmm_test;
+pub mod space;
 
 pub const TESTS: &[Suite] =
     &[("pmm", pmm_test::run), ("paging", paging_test::run), ("heap", heap_test::run)];

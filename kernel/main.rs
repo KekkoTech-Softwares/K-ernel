@@ -24,6 +24,7 @@ mod arch;
 #[path = "../arch/aarch64/mod.rs"]
 mod arch;
 mod console;
+mod elf;
 // One of the two boot formats is only here for its tests, on each machine.
 #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
 mod fdt;
@@ -35,10 +36,13 @@ mod mm;
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 mod multiboot;
 mod panic;
+mod program;
 mod shell;
+mod syscall;
 mod task;
 mod task_test;
 mod ui;
+mod user_test;
 mod version;
 
 use console::{kprint, krow, section};
@@ -52,14 +56,16 @@ const TIMER_HZ: u32 = 100;
 extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
     // SAFETY: what boot.s passed on.
     let (map, map_bytes) = unsafe { arch::init(boot0, boot1) };
+    console::set_channels(console::DEVICES);
+    ui::splash();
     // Started now, with interrupts still off: nothing is delivered until
     // irq_enable(), so no self test has to survive a tick in the middle of it.
     arch::timer_init(TIMER_HZ);
     // SAFETY: the map the bootloader left, for a kernel that is alone.
     unsafe { mm::init(map, map_bytes) };
+    arch::protect();
 
     // The log starts below this: its page has a table that says the same.
-    console::set_channels(console::DEVICES);
     version::print();
     console::set_channels(console::ALL);
 
@@ -68,7 +74,7 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
     krow!("devices", "{}", arch::DEVICES);
 
     section("Memory");
-    krow!("RAM", "{} KiB free", pmm::free_kib());
+    krow!("free RAM", "{}", ui::size(pmm::free_kib()));
 
     // The details go to the serial port and to the log, the verdict everywhere.
     section("Self tests");

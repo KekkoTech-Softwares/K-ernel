@@ -9,6 +9,8 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::gic;
 use crate::console::{self, Color, kprint};
+use crate::syscall;
+use crate::task::{self, Outcome};
 
 global_asm!(include_str!("vectors.s"));
 
@@ -51,9 +53,15 @@ const IRQ: u64 = 5;
 /// Added by vectors.s to the vector when the stack had run out.
 const OVERFLOW: u64 = 16;
 
+/// Added when it was a program.
+const USER: u64 = 8;
+
 const INSTRUCTION_ABORT: u64 = 0x21; // from this same level
 const DATA_ABORT: u64 = 0x25;
 const BRK: u64 = 0x3C;
+const SVC: u64 = 0x15;
+const INSTRUCTION_ABORT_USER: u64 = 0x20;
+const DATA_ABORT_USER: u64 = 0x24;
 
 /// Six bits: newer CPUs have more to say above them.
 fn class(esr: u64) -> u64 {
@@ -64,10 +72,12 @@ fn class_name(class: u64) -> &'static str {
     match class {
         0x00 => "undefined instruction",
         0x07 => "FP or SIMD instruction",
+        0x01 => "waiting instruction",
+        0x18 => "privileged register",
         0x0E => "illegal execution state",
-        INSTRUCTION_ABORT => "instruction abort",
+        INSTRUCTION_ABORT | INSTRUCTION_ABORT_USER => "instruction abort",
         0x22 => "misaligned pc",
-        DATA_ABORT => "data abort",
+        DATA_ABORT | DATA_ABORT_USER => "data abort",
         0x26 => "misaligned stack",
         BRK => "breakpoint",
         _ => "unexpected",
@@ -77,6 +87,10 @@ fn class_name(class: u64) -> &'static str {
 /// Called by vectors.s and by nothing else.
 #[unsafe(no_mangle)]
 extern "C" fn exception_dispatch(frame: &mut Frame, kind: u64) {
+    if kind & !3 == USER {
+        from_user(frame, kind);
+        return;
+    }
     match (kind, class(frame.esr)) {
         (IRQ, _) => gic::dispatch(),
         (SYNC, BRK) if BREAKPOINT_EXPECTED.swap(false, Ordering::Relaxed) => {
@@ -96,6 +110,73 @@ extern "C" fn exception_dispatch(frame: &mut Frame, kind: u64) {
             }
         }
         _ => fatal(frame, kind),
+    }
+}
+
+/// Something happened while a program was running, or it asked for something.
+fn from_user(frame: &mut Frame, kind: u64) {
+    // The program's stack pointer is a register of its own, and by the time we go
+    // back another program may have used it.
+    // SAFETY: only reads the register: the kernel does not use it.
+    unsafe { asm!("mrs {}, sp_el0", out(reg) frame.sp, options(nomem, nostack)) }
+    match (kind - USER, class(frame.esr)) {
+        (1, _) => gic::dispatch(),
+        (0, SVC) => {
+            super::irq_enable();
+            (frame.x[0], frame.x[1]) = syscall::dispatch(frame.x[8], frame.x[0], frame.x[1]);
+            super::irq_disable();
+        }
+        // The cause is not removed, so there is no going back to it: the program
+        // ends here.
+        (0, class) => task::end_program(Outcome::Fault {
+            what: class_name(class),
+            at: frame.elr,
+            address: matches!(class, INSTRUCTION_ABORT_USER | DATA_ABORT_USER)
+                .then_some(frame.far),
+        }),
+        // About the machine, whoever was running.
+        _ => fatal(frame, kind),
+    }
+    task::leave_kernel();
+    // The arithmetic flags are the program's own; the rest says where eret goes.
+    frame.spsr &= 0xF000_0000;
+    // SAFETY: interrupts are off until eret. The other register is one that programs
+    // can write: nobody finds there what another one left.
+    unsafe {
+        asm!("msr sp_el0, {}", "msr tpidr_el0, xzr", in(reg) frame.sp, options(nomem, nostack));
+    }
+}
+
+/// Starts a program, with nothing of the kernel's in the registers.
+///
+/// # Safety
+/// The current task is a program, its memory is in use, and nothing on this stack is
+/// needed any more.
+pub unsafe fn enter_user(entry: u64, stack: u64, argument: u64) -> ! {
+    super::irq_disable();
+    // SAFETY: eret to EL0, interrupts on. From here the kernel's stack is empty, for
+    // the exceptions to come: 32 KiB, at a multiple of 64.
+    unsafe {
+        asm!(
+            "msr elr_el1, x1",
+            "msr sp_el0, x2",
+            "msr spsr_el1, xzr",
+            "msr tpidr_el0, xzr",
+            "mov x1, sp",
+            "and x1, x1, #0xFFFFFFFFFFFF0000",
+            "add sp, x1, #0x8000",
+            "mov x1, xzr", "mov x2, xzr", "mov x3, xzr", "mov x4, xzr", "mov x5, xzr",
+            "mov x6, xzr", "mov x7, xzr", "mov x8, xzr", "mov x9, xzr", "mov x10, xzr",
+            "mov x11, xzr", "mov x12, xzr", "mov x13, xzr", "mov x14, xzr", "mov x15, xzr",
+            "mov x16, xzr", "mov x17, xzr", "mov x18, xzr", "mov x19, xzr", "mov x20, xzr",
+            "mov x21, xzr", "mov x22, xzr", "mov x23, xzr", "mov x24, xzr", "mov x25, xzr",
+            "mov x26, xzr", "mov x27, xzr", "mov x28, xzr", "mov x29, xzr", "mov x30, xzr",
+            "eret",
+            in("x0") argument,
+            in("x1") entry,
+            in("x2") stack,
+            options(noreturn),
+        )
     }
 }
 

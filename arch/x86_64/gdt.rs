@@ -14,6 +14,9 @@ use crate::RacyCell;
 
 pub const KERNEL_CODE: u16 = 0x08;
 pub const KERNEL_DATA: u16 = 0x10;
+/// With the privilege level they ask for, 3.
+pub const USER_DATA: u16 = 0x18 | 3;
+pub const USER_CODE: u16 = 0x20 | 3;
 /// RPL 0: ltr does not compare it with the DPL, and VMX will demand it.
 pub const TSS_SELECTOR: u16 = 0x28;
 

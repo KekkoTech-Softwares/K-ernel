@@ -6,16 +6,20 @@
 // Round robin: whoever is ready waits in a queue, and the timer takes the CPU away
 // from the one running at every tick, asked or not. All tasks share the kernel's
 // memory and its fate: a panic in one stops the machine.
+//
+// A program is a task that spends its time outside the kernel, in a memory of its own.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ops::Range;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::arch;
+use crate::elf::Elf;
 use crate::lock::Lock;
+use crate::mm::space::Space;
 use crate::mm::{paging, pmm};
 
 /// Where task stacks are mapped, one slot each. The stack is the lower half of its
@@ -52,8 +56,60 @@ struct Task {
     slot: Option<u64>,
     /// Until it starts.
     entry: Option<Entry>,
+    program: Option<Running>,
     /// Runs when nobody else wants to, and never waits in the queue.
     idle: bool,
+}
+
+/// How a program ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Outcome {
+    /// By itself, with this code.
+    Ended(u64),
+    /// It did what it could not: what, where it was, and the address it wanted.
+    Fault { what: &'static str, at: u64, address: Option<u64> },
+    /// Program::stop().
+    Stopped,
+}
+
+/// Keys a program has not asked for yet. More than these are lost.
+const MAX_KEYS: usize = 64;
+
+struct Shared {
+    stopped: AtomicBool,
+    keys: Lock<VecDeque<char>>,
+    outcome: Lock<Option<Outcome>>,
+}
+
+/// A program, seen from who started it.
+pub struct Program(Arc<Shared>);
+
+impl Program {
+    /// None: it is still running.
+    pub fn outcome(&self) -> Option<Outcome> {
+        self.0.outcome.with(|o| *o)
+    }
+
+    /// Asks it to end. It does as soon as it would go on running its own code.
+    pub fn stop(&self) {
+        self.0.stopped.store(true, Ordering::Relaxed);
+    }
+
+    pub fn press(&self, key: char) {
+        self.0.keys.with(|k| {
+            if k.len() < MAX_KEYS {
+                k.push_back(key);
+            }
+        });
+    }
+}
+
+/// A program, seen from the scheduler.
+struct Running {
+    space: Space,
+    /// Entry point, stack and argument, until it starts.
+    start: Option<(u64, u64, u64)>,
+    shared: Arc<Shared>,
 }
 
 /// What happens to the task that leaves the CPU.
@@ -89,6 +145,7 @@ struct Switch {
     save: Arc<AtomicU64>,
     load: u64,
     stack_top: u64,
+    space: Option<u64>,
 }
 
 impl Scheduler {
@@ -101,36 +158,41 @@ impl Scheduler {
         self.free_slots.reserve(all - self.free_slots.len());
     }
 
-    fn new_slot(&mut self) -> u64 {
+    /// None: no memory for it.
+    fn new_slot(&mut self) -> Option<u64> {
         if let Some(slot) = self.free_slots.pop() {
-            return slot;
+            return Some(slot);
         }
-        assert!(self.slots + 1 < MAX_STACKS, "task: too many");
+        if self.slots + 1 >= MAX_STACKS {
+            return None;
+        }
+        let count = (STACK_SIZE / pmm::FRAME_SIZE) as usize;
+        let frames = pmm::alloc_contig(count, 1)?;
         let slot = self.slots;
         self.slots += 1;
-        for page in stack(slot).step_by(pmm::FRAME_SIZE as usize) {
-            let frame = pmm::alloc_contig(1, 1).expect("task: no memory for a stack");
-            paging::map_data(page, frame);
+        for offset in (0..STACK_SIZE).step_by(pmm::FRAME_SIZE as usize) {
+            paging::map_data(stack(slot).start + offset, frames + offset);
         }
-        slot
+        Some(slot)
     }
 
-    fn create(&mut self, name: &'static str, entry: Entry, idle: bool) -> Task {
-        let slot = self.new_slot();
+    fn create(&mut self, name: &'static str, entry: Option<Entry>, idle: bool) -> Option<Task> {
+        let slot = self.new_slot()?;
         self.make_room();
         let stack_top = stack(slot).end;
         // SAFETY: a stack of STACK_SIZE bytes that no task is using.
         let sp = unsafe { arch::prepare_stack(stack_top, start) };
         self.ids += 1;
-        Task {
+        Some(Task {
             id: self.ids - 1,
             name,
             sp: Arc::new(AtomicU64::new(sp)),
             stack_top,
             slot: Some(slot),
-            entry: Some(entry),
+            entry,
+            program: None,
             idle,
-        }
+        })
     }
 
     fn wake(&mut self, now: u64) {
@@ -157,6 +219,7 @@ impl Scheduler {
             save,
             load: next.sp.load(Ordering::Relaxed),
             stack_top: next.stack_top,
+            space: next.program.as_ref().map(|p| p.space.root()),
         };
         let result = switch(self.current.sp.clone(), &next);
         let previous = core::mem::replace(&mut self.current, next);
@@ -176,7 +239,7 @@ impl Scheduler {
 fn switch(fate: Fate) {
     let irq = arch::irq_save();
     let next = SCHEDULER.with(|s| s.as_mut().and_then(|s| s.next(fate)));
-    if let Some(Switch { save, load, stack_top }) = next {
+    if let Some(Switch { save, load, stack_top, space }) = next {
         // A dead task never comes back to drop this, so it must own nothing: the
         // other owner is gone too, and what is left is the count to give back.
         let at = save.as_ptr();
@@ -184,20 +247,30 @@ fn switch(fate: Fate) {
             static NOWHERE: AtomicU64 = AtomicU64::new(0);
             drop(save);
             // SAFETY: as below; what is saved is never loaded.
-            unsafe { arch::switch(NOWHERE.as_ptr(), load, stack_top) };
+            unsafe { arch::switch(NOWHERE.as_ptr(), load, stack_top, space) };
             unreachable!("a dead task came back");
         }
         // SAFETY: interrupts are off and stay off until the other task turns them
         // on again. `load` was saved by this same function, or made by
         // prepare_stack(); `at` is alive as long as `save`, on this stack.
-        unsafe { arch::switch(at, load, stack_top) };
+        unsafe { arch::switch(at, load, stack_top, space) };
     }
     arch::irq_restore(irq);
 }
 
+fn with_current<R>(f: impl FnOnce(&mut Task) -> R) -> R {
+    SCHEDULER.with(|s| f(&mut s.as_mut().expect("task: before init()").current))
+}
+
 /// The first thing a new task runs, with interrupts off.
 extern "C" fn start() -> ! {
-    let entry = SCHEDULER.with(|s| s.as_mut().and_then(|s| s.current.entry.take()));
+    let (entry, program) = with_current(|t| {
+        (t.entry.take(), t.program.as_mut().and_then(|p| p.start.take()))
+    });
+    if let Some((entry, stack, argument)) = program {
+        // SAFETY: switch() has moved to the memory of the program this task is.
+        unsafe { arch::enter_user(entry, stack, argument) }
+    }
     arch::irq_enable();
     entry.expect("task: started twice")();
     switch(Fate::Dead);
@@ -217,6 +290,7 @@ pub fn init() {
                 stack_top: arch::boot_stack_top(),
                 slot: None,
                 entry: None,
+                program: None,
                 idle: false,
             },
             idle: None,
@@ -228,13 +302,14 @@ pub fn init() {
         });
         let idle = scheduler.create(
             "idle",
-            Box::new(|| {
+            Some(Box::new(|| {
                 loop {
                     arch::halt();
                 }
-            }),
+            })),
             true,
         );
+        let idle = idle.expect("task: no memory to start");
         scheduler.idle = Some(idle);
     });
 }
@@ -246,9 +321,74 @@ pub fn spawn(name: &'static str, f: impl FnOnce() + Send + 'static) {
     let entry = Box::new(f);
     SCHEDULER.with(|s| {
         let s = s.as_mut().expect("task: spawn() before init()");
-        let task = s.create(name, entry, false);
+        let task = s.create(name, Some(entry), false).expect("task: no memory for a stack");
         s.ready.push_back(task);
     });
+}
+
+/// Starts a program. Err: it cannot be, and why.
+pub fn start_program(
+    name: &'static str,
+    file: &[u8],
+    argument: u64,
+) -> Result<Program, &'static str> {
+    let elf = Elf::new(file).ok_or("not a program for this machine")?;
+    let (space, entry, stack) = Space::load(&elf)?;
+    let shared = Arc::new(Shared {
+        stopped: AtomicBool::new(false),
+        // All the room now: keys arrive with interrupts off.
+        keys: Lock::new(VecDeque::with_capacity(MAX_KEYS)),
+        outcome: Lock::new(None),
+    });
+    let start = Some((entry, stack, argument));
+    let running = Running { space, start, shared: shared.clone() };
+    SCHEDULER.with(|s| {
+        let s = s.as_mut().expect("task: a program before init()");
+        let mut task = s.create(name, None, false).ok_or("no memory left")?;
+        task.program = Some(running);
+        s.ready.push_back(task);
+        Ok(Program(shared))
+    })
+}
+
+/// Ends the program that is running.
+pub fn end_program(outcome: Outcome) -> ! {
+    arch::irq_disable();
+    let program = with_current(|t| t.program.take()).expect("task: not a program");
+    // Off its memory before giving it back.
+    // SAFETY: the kernel's own tables never go away.
+    unsafe { arch::entry::enter(None) };
+    drop(program.space);
+    program.shared.outcome.with(|o| *o = Some(outcome));
+    drop(program.shared); // nothing on this stack is ever dropped after switch()
+    switch(Fate::Dead);
+    unreachable!("a dead program came back");
+}
+
+fn shared() -> Option<Arc<Shared>> {
+    with_current(|t| t.program.as_ref().map(|p| p.shared.clone()))
+}
+
+/// Did somebody ask the current program to end?
+pub fn is_stopped() -> bool {
+    shared().is_some_and(|s| s.stopped.load(Ordering::Relaxed))
+}
+
+/// The next key pressed for the current program.
+pub fn take_key() -> Option<char> {
+    shared()?.keys.with(|k| k.pop_front())
+}
+
+/// Copies from the memory of the current program. False if it is not its own.
+pub fn read_user(at: u64, into: &mut [u8]) -> bool {
+    with_current(|t| t.program.as_ref().is_some_and(|p| p.space.read(at, into)))
+}
+
+/// On the way back to a program, with interrupts off.
+pub fn leave_kernel() {
+    if is_stopped() {
+        end_program(Outcome::Stopped);
+    }
 }
 
 /// Sleeps for at least `ticks` whole ticks. Not in an interrupt handler.

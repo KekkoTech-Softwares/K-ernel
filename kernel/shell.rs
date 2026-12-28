@@ -6,11 +6,14 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use crate::arch;
 use crate::console::{self, Color, kprint};
 use crate::input::{self, Line};
 use crate::ktest::kcheck;
+use crate::program::PROGRAMS;
+use crate::task::{self, Outcome};
 use crate::{ui, version};
 
 struct Command {
@@ -32,6 +35,7 @@ const COMMANDS: &[Command] = &[
         version::print();
         kprint!("\n");
     }),
+    command(&["run"], "starts a program; without a name, lists them", run_program),
     command(&["mem"], "memory, in use and free", |_| block("Memory", &ui::memory())),
     command(&["tasks"], "what is running", |_| block("Tasks", &ui::tasks())),
     command(&["uptime"], "time since the boot", |_| block("Time", &ui::uptime())),
@@ -93,6 +97,41 @@ fn log(_: &str) {
     }
 }
 
+fn run_program(name: &str) {
+    let Some(&(name, file, argument)) = PROGRAMS.iter().find(|p| p.0 == name) else {
+        let names: Vec<_> = PROGRAMS.iter().map(|p| p.0).collect();
+        kprint!("run what? There are: {}\n", names.join(", "));
+        return;
+    };
+    let program = match task::start_program(name, file, argument) {
+        Ok(program) => program,
+        Err(why) => return kprint!("{name}: cannot start: {why}\n"),
+    };
+    // It gets what is typed, all but Ctrl-C.
+    let outcome = loop {
+        if let Some(outcome) = program.outcome() {
+            break outcome;
+        }
+        match input::wait_until(arch::timer_ticks() + 1) {
+            Some('\x03') => program.stop(),
+            Some(key) => program.press(key),
+            None => {}
+        }
+    };
+    match outcome {
+        Outcome::Ended(0) => {}
+        Outcome::Ended(code) => kprint!("{name}: ended with {code}\n"),
+        Outcome::Stopped => kprint!("{name}: stopped\n"),
+        Outcome::Fault { what, at, address } => {
+            kprint!("{name}: stopped by the kernel: {what}, at {at:#x}");
+            if let Some(address) = address {
+                kprint!(", wanted {address:#x}");
+            }
+            kprint!("\n");
+        }
+    }
+}
+
 fn keymap(wanted: &str) {
     let Some(current) = arch::keymap() else {
         kprint!("no keyboard here: the terminal at the other end decides\n");
@@ -119,7 +158,7 @@ pub fn run() -> ! {
 
     let mut line = Line::new();
     loop {
-        console::colored(Color::LightCyan, format_args!("> "));
+        console::colored(Color::LightCyan, format_args!("{} > ", version::NAME));
         loop {
             let key = match input::wait() {
                 '\t' => ui::pages(),

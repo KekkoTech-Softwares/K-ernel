@@ -35,8 +35,17 @@ RUSTFLAGS := --edition 2024 --crate-type bin --crate-name kernel \
              -C codegen-units=1 -C overflow-checks=on \
              -C link-arg=-T$(LINKER) -C link-arg=-zmax-page-size=4096
 
+USER_RUSTFLAGS := --edition 2024 --crate-type bin -O -D warnings -C panic=abort \
+                  -C relocation-model=static -C overflow-checks=on -C strip=symbols \
+                  -C link-arg=-Tuser/program.ld -C link-arg=-zmax-page-size=4096
+
 # boot.s is among them: mod.rs includes it.
 SOURCES := $(shell find $(KERNEL_DIR) $(ARCH_DIR) -name '*.rs' -o -name '*.s')
+
+# User programs: a crate each, linked at an address of their own, and put inside the
+# kernel, which finds them through this variable.
+USER := $(BUILD)/user/hello $(BUILD)/user/trial
+$(KERNEL): export PROGRAMS := $(CURDIR)/$(BUILD)/user
 
 .PHONY: all image run run-vga debug clean
 
@@ -46,8 +55,12 @@ all: $(KERNEL)
 # RUSTFLAGS.
 include $(ARCH_DIR)/config.mk
 
+$(BUILD)/user/%: user/%.rs user/system.rs user/program.ld Makefile $(ARCH_DIR)/config.mk
+	@mkdir -p $(@D)
+	$(RUSTC) $(USER_RUSTFLAGS) --crate-name $* -o $@ $<
+
 # One crate, one rustc call: main.rs pulls in the other files by itself.
-$(KERNEL): $(SOURCES) $(LINKER) Makefile $(ARCH_DIR)/config.mk
+$(KERNEL): $(USER) $(SOURCES) $(LINKER) Makefile $(ARCH_DIR)/config.mk
 	@mkdir -p $(BUILD)
 	$(RUSTC) $(RUSTFLAGS) -o $@ $(KERNEL_DIR)/main.rs
 	@$(CHECK)

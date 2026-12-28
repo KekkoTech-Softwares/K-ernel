@@ -9,12 +9,12 @@
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use crate::console::{self, kerr, kprint};
-use crate::{arch, fdt_test, input, mm, shell, task_test, ui};
+use crate::{arch, fdt_test, input, mm, shell, syscall, task_test, ui, user_test};
 
 pub type Suite = (&'static str, fn());
 
-const LIVE: &[Suite] = &[("task", task_test::run)];
-const OTHERS: &[Suite] = &[("fdt", fdt_test::run), ("input", input::test), ("shell", shell::test), ("ui", ui::test)];
+const LIVE: &[Suite] = &[("task", task_test::run), ("user", user_test::run)];
+const OTHERS: &[Suite] = &[("fdt", fdt_test::run), ("input", input::test), ("shell", shell::test), ("syscall", syscall::test), ("ui", ui::test)];
 
 static CHECKS: AtomicU32 = AtomicU32::new(0);
 static FAILED: AtomicU32 = AtomicU32::new(0);
@@ -47,7 +47,7 @@ pub fn run() {
 }
 
 pub fn run_live() {
-    run_suites("scheduler", LIVE.iter());
+    run_suites("programs", LIVE.iter());
 }
 
 /// Details on the serial port only, the verdict on every channel.
