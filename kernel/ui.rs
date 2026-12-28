@@ -17,24 +17,24 @@ use crate::{TIMER_HZ, arch, input, task, version};
 
 /// One less than the screen has on each side: a full row would wrap by itself.
 const WIDTH: usize = 78;
-const HEIGHT: usize = 25;
+const HEIGHT: usize = 24; // what a terminal has: the screen of a PC has one more
 /// Rows of header().
-const HEADER: usize = 5;
+const HEADER: usize = 4;
 
 /// The first thing on the screen.
-const TITLE: &str = r"
-                   _  __                                 _
-                  | |/ /         ___  _ __  _ __    ___ | |
-                  | ' /  _____  / _ \| '__|| '_ \  / _ \| |
-                  | . \ |_____||  __/| |   | | | ||  __/| |
-                  |_|\_\        \___||_|   |_| |_| \___||_|
+const TITLE: &str = "
+               ██  ██                                       ██
+               ██ ██         ▄████▄  ██▄██  █████▄  ▄████▄  ██
+               ████    ████  ██▄▄██  ███▀▀  ██  ██  ██▄▄██  ██
+               ██ ██         ██▀▀▀▀  ██     ██  ██  ██▀▀▀▀  ██
+               ██  ██        ▀████▀  ██     ██  ██  ▀████▀  ██
 ";
-const MAKER: &str = r"
-          _  __ _____  _  __ _  __  ___   _____  _____   ____  _   _
-         | |/ /| ____|| |/ /| |/ / / _ \ |_   _|| ____| / ___|| | | |
-         | ' / |  _|  | ' / | ' / | | | |  | |  |  _|  | |    | |_| |
-         | . \ | |___ | . \ | . \ | |_| |  | |  | |___ | |___ |  _  |
-         |_|\_\|_____||_|\_\|_|\_\ \___/   |_|  |_____| \____||_| |_|
+const MAKER: &str = "
+    ██  ██  ██████  ██  ██  ██  ██   ████   ██████  ██████   █████  ██  ██
+    ██ ██   ██      ██ ██   ██ ██   ██  ██    ██    ██      ██      ██  ██
+    ████    █████   ████    ████    ██  ██    ██    █████   ██      ██████
+    ██ ██   ██      ██ ██   ██ ██   ██  ██    ██    ██      ██      ██  ██
+    ██  ██  ██████  ██  ██  ██  ██   ████     ██    ██████   █████  ██  ██
 ";
 
 /// Shows them for as long as it takes to read them, then the screen is empty again.
@@ -44,7 +44,7 @@ pub fn splash() {
     console::colored(Color::LightCyan, format_args!("{TITLE}"));
     kprint!("\n{:^WIDTH$}\n", "Coded with passion by");
     console::colored(Color::LightRed, format_args!("{MAKER}\n"));
-    arch::wait_ms(1500);
+    arch::wait_ms(2000);
     arch::screen_clear();
 }
 
@@ -53,7 +53,7 @@ type Page = (&'static str, fn() -> String);
 
 const PAGES: &[Page] = &[
     ("Boot", || console::log(console::LOG)),
-    ("Tests", || console::log(console::DETAILS)),
+    ("Tests", || console::log(console::DETAILS).replace("\n\n", "\n")),
     ("System", system),
 ];
 
@@ -89,13 +89,14 @@ fn header(page: usize) {
             format_args!("{tab}"),
         );
     }
-    kprint!("{:>w$}\n\n", "Tab: next page", w = WIDTH - used);
+    kprint!("{:>w$}", "Tab: next page", w = WIDTH - used);
 }
 
 /// An empty shell page.
 pub fn shell_page() {
     console::clear();
     header(0);
+    kprint!("\n\n");
     arch::screen_fix(); // it stays there while the rest scrolls
 }
 
@@ -158,12 +159,15 @@ fn color_of(line: &str) -> Color {
 }
 
 /// Exactly `rows` lines, each as wide as the page: what was there goes. Too long is
-/// cut, and it says so.
+/// cut, and it says so. An empty one comes first, if there is room.
 fn fit(text: &str, rows: usize) -> Vec<String> {
     let mut lines: Vec<&str> = text.trim_start_matches('\n').lines().collect();
     if lines.len() > rows {
         lines.truncate(rows - 1);
         lines.push("  ... the rest is in log");
+    }
+    if lines.len() < rows {
+        lines.insert(0, "");
     }
     lines.resize(rows, "");
     let cut = |line: &str| line.chars().take(WIDTH).collect::<String>();
@@ -173,10 +177,9 @@ fn fit(text: &str, rows: usize) -> Vec<String> {
 fn show(page: usize) {
     console::home();
     header(page);
-    for (i, line) in fit(&PAGES[page - 1].1(), HEIGHT - HEADER).iter().enumerate() {
-        // Not after the last one, or the screen would scroll.
-        let end = if i + 1 < HEIGHT - HEADER { "\n" } else { "" };
-        console::colored(color_of(line), format_args!("{line}{end}"));
+    for line in fit(&PAGES[page - 1].1(), HEIGHT - HEADER) {
+        console::next_row();
+        console::colored(color_of(&line), format_args!("{line}"));
     }
 }
 
@@ -219,7 +222,8 @@ pub fn test() {
     let long = "x".repeat(200);
     let page = fit(&format!("\n\na\n{long}\n"), 4);
     kcheck!(page.len() == 4 && page.iter().all(|l| l.chars().count() == 78));
-    kcheck!(page[0].starts_with("a ") && page[1].starts_with("xx") && page[2].trim().is_empty());
+    kcheck!(page[0].trim().is_empty() && page[1].starts_with("a ") && page[2].starts_with("xx"));
+    kcheck!(page[3].trim().is_empty());
     let page = fit("1\n2\n3\n4\n5", 4);
     kcheck!(page.len() == 4 && page[2].starts_with('3') && page[3].contains("log"));
     kcheck!(fit("1\n2\n3\n4", 4)[3].starts_with('4'));

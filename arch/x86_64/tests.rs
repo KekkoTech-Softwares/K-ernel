@@ -263,7 +263,7 @@ pub fn keyboard() {
     kcheck!(guess(&[0x4A, 0xE0, 0x35, 0x8C, 0xB5, 0x1E]).is_none());
 
     // What can be typed can be shown.
-    kcheck!(crate::input::EXTRA.chars().chain("─│┌┐└┘┬┴█░".chars()).all(|c| vga::glyph(c) != b'?'));
+    kcheck!(crate::input::EXTRA.chars().chain("─│┌┐└┘┬┴█▀▄░".chars()).all(|c| vga::glyph(c) != b'?'));
 
     // Every byte, in every state: no key is outside the tables.
     for keymap in 0..2 {

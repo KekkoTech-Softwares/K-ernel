@@ -109,6 +109,12 @@ pub fn home() {
     control(arch::screen_home, "\x1b[H");
 }
 
+/// To the start of the next row, without ever scrolling: on a terminal too short that
+/// would move the page up, and the next time it is drawn it would not fall on itself.
+pub fn next_row() {
+    control(|| arch::screen_put('\n'), "\r\x1b[B");
+}
+
 static PAGE_OPEN: AtomicBool = AtomicBool::new(false);
 
 /// Opens an empty page over everything, or closes it and all is as it was. The
