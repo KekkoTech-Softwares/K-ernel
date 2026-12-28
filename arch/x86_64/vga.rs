@@ -16,9 +16,22 @@ struct Screen {
     row: usize,
     column: usize,
     attr: u8,
+    /// Rows at the top that do not scroll.
+    fixed: usize,
+    cursor: bool,
 }
 
-static SCREEN: RacyCell<Screen> = RacyCell::new(Screen { row: 0, column: 0, attr: 0 });
+impl Screen {
+    const fn new(attr: u8) -> Self {
+        Screen { row: 0, column: 0, attr, fixed: 0, cursor: true }
+    }
+}
+
+static SCREEN: RacyCell<Screen> = RacyCell::new(Screen::new(0));
+
+/// The screen under the page that is open.
+static COVERED: RacyCell<(Screen, [u16; WIDTH * HEIGHT])> =
+    RacyCell::new((Screen::new(0), [0; WIDTH * HEIGHT]));
 
 fn screen() -> &'static mut Screen {
     // SAFETY: one CPU, and every function below lets go of it before returning.
@@ -56,7 +69,7 @@ impl Screen {
             return;
         }
         const LAST: usize = WIDTH * (HEIGHT - 1);
-        for at in 0..LAST {
+        for at in WIDTH * self.fixed..LAST {
             self.store(at, self.load(at + WIDTH));
         }
         for at in LAST..LAST + WIDTH {
@@ -91,7 +104,9 @@ impl Screen {
     /// Port 0x3D4 selects a register of the video controller, 0x3D5 writes it.
     /// Registers 14 and 15 are the two halves of the cursor position.
     fn update_cursor(&self) {
-        let [high, low] = ((self.row * WIDTH + self.column) as u16).to_be_bytes();
+        // Past the end it cannot be seen.
+        let at = if self.cursor { self.row * WIDTH + self.column } else { WIDTH * HEIGHT };
+        let [high, low] = (at as u16).to_be_bytes();
         // SAFETY: only moves the cursor.
         unsafe {
             outb(0x3D4, 14);
@@ -105,9 +120,36 @@ impl Screen {
 /// Empties the screen.
 pub fn init() {
     let s = screen();
-    *s = Screen { row: 0, column: 0, attr: 0x07 }; // light grey on black
+    *s = Screen::new(0x07); // light grey on black
     for at in 0..WIDTH * HEIGHT {
         s.store(at, s.blank());
+    }
+    s.update_cursor();
+}
+
+/// From here up, nothing scrolls away any more.
+pub fn fix() {
+    screen().fixed = screen().row;
+}
+
+/// The next character goes in the top left corner.
+pub fn home() {
+    let s = screen();
+    (s.row, s.column) = (0, 0);
+}
+
+/// Opens an empty page over the screen, or closes it and the screen is as it was.
+pub fn page(open: bool) {
+    let s = screen();
+    // SAFETY: as for SCREEN, and only this function uses it.
+    let (covered, cells) = unsafe { &mut *COVERED.get() };
+    if open {
+        cells.iter_mut().enumerate().for_each(|(at, cell)| *cell = s.load(at));
+        *covered = core::mem::replace(s, Screen { cursor: false, ..Screen::new(0x07) });
+        (0..WIDTH * HEIGHT).for_each(|at| s.store(at, s.blank()));
+    } else {
+        *s = core::mem::replace(covered, Screen::new(0));
+        cells.iter().enumerate().for_each(|(at, &cell)| s.store(at, cell));
     }
     s.update_cursor();
 }
@@ -126,6 +168,16 @@ pub fn glyph(c: char) -> u8 {
         '°' => 0xF8,
         '§' => 0x15,
         '£' => 0x9C,
+        '─' => 0xC4,
+        '│' => 0xB3,
+        '┌' => 0xDA,
+        '┐' => 0xBF,
+        '└' => 0xC0,
+        '┘' => 0xD9,
+        '┬' => 0xC2,
+        '┴' => 0xC1,
+        '█' => 0xDB,
+        '░' => 0xB0,
         _ => b'?',
     }
 }

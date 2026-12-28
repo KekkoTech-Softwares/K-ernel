@@ -4,43 +4,48 @@
 // shell.rs — the prompt, and the commands behind it. Part of the kernel until there
 // is a user space to move it to.
 
+use alloc::format;
+use alloc::string::String;
+
 use crate::arch;
-use crate::console::{self, kprint};
+use crate::console::{self, Color, kprint};
 use crate::input::{self, Line};
 use crate::ktest::kcheck;
-use crate::mm::pmm;
-use crate::{TIMER_HZ, task, version};
+use crate::{ui, version};
 
 struct Command {
-    name: &'static str,
+    /// The first is the one to remember, the others are shorter.
+    names: &'static [&'static str],
     help: &'static str,
     run: fn(&str),
 }
 
-const fn command(name: &'static str, help: &'static str, run: fn(&str)) -> Command {
-    Command { name, help, run }
+const fn command(names: &'static [&'static str], help: &'static str, run: fn(&str)) -> Command {
+    Command { names, help, run }
 }
 
 const COMMANDS: &[Command] = &[
-    command("help", "this list", help),
-    command("clear", "clears the screen", |_| console::clear()),
-    command("cls", "same as clear", |_| console::clear()),
-    command("version", "version and licence", |_| version::print()),
-    command("mem", "free memory", |_| kprint!("{} KiB free\n", pmm::free_kib())),
-    command("tasks", "what is running", tasks),
-    command("uptime", "time since the boot", |_| {
-        let (days, h, m, s) = clock(arch::timer_ticks() / TIMER_HZ as u64);
-        kprint!("{days} days, {h:02}:{m:02}:{s:02}\n");
+    command(&["help"], "this list", help),
+    command(&["clear", "cls"], "clears the screen", |_| ui::shell_page()),
+    command(&["version"], "version and licence", |_| {
+        kprint!("\n");
+        version::print();
+        kprint!("\n");
     }),
-    command("log", "what the boot said, details included", log),
-    command("keymap", "keyboard layout, to see it or to change it", keymap),
-    command("reboot", "starts again", |_| {
+    command(&["mem"], "memory, in use and free", |_| block("Memory", &ui::memory())),
+    command(&["tasks"], "what is running", |_| block("Tasks", &ui::tasks())),
+    command(&["uptime"], "time since the boot", |_| block("Time", &ui::uptime())),
+    command(&["log"], "what the boot said, self tests included", log),
+    command(&["keymap"], "keyboard layout: keymap it, keymap us", keymap),
+    command(&["reboot", "rebt"], "starts again", |_| {
         kprint!("wheels up...\n");
         arch::reboot();
         kprint!("this machine does not say how to reboot it\n");
     }),
-    command("halt", "stops the kernel", |_| {
-        kprint!("Stopped. It is safe to turn the machine off.\n");
+    command(&["shutdown", "shtdwn"], "turns the machine off", |_| {
+        kprint!("7-Adam-15, end of watch.\n");
+        arch::power_off();
+        kprint!("This machine does not say how to turn it off: do it by hand, it is safe.\n");
         arch::irq_disable();
         loop {
             arch::halt();
@@ -48,34 +53,29 @@ const COMMANDS: &[Command] = &[
     }),
 ];
 
+/// A title, what there is to say, and air around it.
+fn block(title: &str, text: &str) {
+    console::section(title);
+    kprint!("{text}\n");
+}
+
 /// The command a line asks for, and the rest of the line.
 fn parse(line: &str) -> (Option<&'static Command>, &str, &str) {
     let line = line.trim();
     let (name, rest) = line.split_once(' ').unwrap_or((line, ""));
-    (COMMANDS.iter().find(|c| c.name == name), name, rest.trim())
-}
-
-/// Days, hours, minutes and seconds.
-fn clock(seconds: u64) -> (u64, u64, u64, u64) {
-    (seconds / 86400, seconds / 3600 % 24, seconds / 60 % 60, seconds % 60)
+    (COMMANDS.iter().find(|c| c.names.contains(&name)), name, rest.trim())
 }
 
 fn help(_: &str) {
-    for c in COMMANDS {
-        kprint!("  {:<12}{}\n", c.name, c.help);
-    }
-}
-
-fn tasks(_: &str) {
-    for (id, name, state) in task::list() {
-        kprint!("  {id:<6}{name:<12}{state}\n");
-    }
+    let line = |c: &Command| format!("  {:<20}{}\n", c.names.join(", "), c.help);
+    block("Commands", &COMMANDS.iter().map(line).collect::<String>());
+    kprint!("Tab goes through the pages: boot, self tests, system.\n\n");
 }
 
 /// A screen at a time.
 fn log(_: &str) {
-    const ROWS: usize = 23;
-    let text = console::log();
+    const ROWS: usize = 19; // under the table, with the question
+    let text = console::log(console::LOG) + &console::log(console::DETAILS);
     let mut rows = 0;
     for line in text.lines() {
         let needed = line.chars().count() / 80 + 1; // a full row wraps, then ends
@@ -110,10 +110,25 @@ fn keymap(wanted: &str) {
 pub fn run() -> ! {
     // The log is about the boot, and `log` must not add to it.
     console::set_channels(console::DEVICES);
+    ui::shell_page();
+    kprint!("7-Adam-15, show this kernel on duty. Type help, or press Tab.\n");
+    if console::had_errors() {
+        console::colored(Color::LightRed, format_args!("Something went wrong at boot: see the pages.\n"));
+    }
+    kprint!("\n");
+
     let mut line = Line::new();
     loop {
-        kprint!("> ");
-        while !line.echo(input::wait()) {}
+        console::colored(Color::LightCyan, format_args!("> "));
+        loop {
+            let key = match input::wait() {
+                '\t' => ui::pages(),
+                other => Some(other),
+            };
+            if key.is_some_and(|c| line.echo(c)) {
+                break;
+            }
+        }
         let text = line.take();
         match parse(&text) {
             (Some(command), _, rest) => (command.run)(rest),
@@ -126,12 +141,15 @@ pub fn run() -> ! {
 pub fn test() {
     let found = |line| {
         let (command, _, rest) = parse(line);
-        command.map(|c| (c.name, rest))
+        command.map(|c| (c.names[0], rest))
     };
     kcheck!(found("help") == Some(("help", "")));
     kcheck!(found("  keymap   it ") == Some(("keymap", "it")));
     kcheck!(found("").is_none() && found("   ").is_none());
     kcheck!(found("helpx").is_none() && found("hel").is_none() && found("HELP").is_none());
-    kcheck!(clock(93_784) == (1, 2, 3, 4));
-    kcheck!(clock(86_399) == (0, 23, 59, 59));
+    kcheck!(found("cls") == Some(("clear", "")) && found("rebt") == Some(("reboot", "")));
+    kcheck!(found("shtdwn") == Some(("shutdown", "")) && found("halt").is_none());
+    // A name means one thing.
+    let names = || COMMANDS.iter().flat_map(|c| c.names);
+    kcheck!(names().all(|n| names().filter(|m| *m == n).count() == 1));
 }

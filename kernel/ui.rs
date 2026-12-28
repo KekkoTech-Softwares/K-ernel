@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+//
+// ui.rs — how things look: the table at the top, and the pages Tab goes through.
+//
+// Made for the 80x25 of a PC screen. A terminal on the serial port gets the same,
+// on its alternate screen, so that the shell is as it was when the pages close.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::console::{self, Color, kprint};
+use crate::ktest::kcheck;
+use crate::mm::pmm;
+use crate::{TIMER_HZ, arch, input, task, version};
+
+/// One less than the screen has on each side: a full row would wrap by itself.
+const WIDTH: usize = 78;
+const HEIGHT: usize = 25;
+/// Rows of header().
+const HEADER: usize = 5;
+
+/// Made again every time it is shown.
+type Page = (&'static str, fn() -> String);
+
+const PAGES: &[Page] = &[
+    ("Boot", || console::log(console::LOG)),
+    ("Tests", || console::log(console::DETAILS)),
+    ("System", system),
+];
+
+/// The three rows of a table with one row of cells, the last one as wide as it takes.
+fn table(cells: &[&str]) -> [String; 3] {
+    let mut rows = [String::from("┌"), String::from("│"), String::from("└")];
+    let mut left = WIDTH - 1;
+    for (i, cell) in cells.iter().enumerate() {
+        let last = i + 1 == cells.len();
+        let width = if last { left - 1 } else { cell.chars().count() + 2 };
+        left -= width + 1;
+        let line = "─".repeat(width);
+        rows[0] += &format!("{line}{}", if last { "┐" } else { "┬" });
+        rows[1] += &format!(" {cell:<w$}│", w = width - 1);
+        rows[2] += &format!("{line}{}", if last { "┘" } else { "┴" });
+    }
+    rows
+}
+
+/// What every page starts with. `page` is the open one, 0 is the shell.
+fn header(page: usize) {
+    let version = format!("v{}", version::VERSION);
+    let cells = [version::NAME, &version, version::CODENAME, version::STAGE, arch::NAME];
+    for row in table(&cells) {
+        console::colored(Color::LightCyan, format_args!("{row}\n"));
+    }
+    let mut used = 0;
+    for (i, name) in ["Shell"].into_iter().chain(PAGES.iter().map(|p| p.0)).enumerate() {
+        let tab = if i == page { format!("[{name}] ") } else { format!(" {name}  ") };
+        used += tab.len();
+        console::colored(
+            if i == page { Color::LightCyan } else { Color::LightGrey },
+            format_args!("{tab}"),
+        );
+    }
+    kprint!("{:>w$}\n\n", "Tab: next page", w = WIDTH - used);
+}
+
+/// An empty shell page.
+pub fn shell_page() {
+    console::clear();
+    header(0);
+    arch::screen_fix(); // it stays there while the rest scrolls
+}
+
+/// A bar of `width` cells, with `part` out of `whole` of them full.
+pub fn bar(part: u64, whole: u64, width: usize) -> String {
+    let full = (part.min(whole) * width as u64 / whole.max(1)) as usize;
+    // Something is not nothing.
+    let full = full.max((part > 0) as usize);
+    "█".repeat(full) + &"░".repeat(width - full)
+}
+
+/// A row with a name and a value, as in the boot page.
+pub fn row(what: &str, value: &str) -> String {
+    format!("  {what:<12}{value}\n")
+}
+
+pub fn memory() -> String {
+    let (total, free) = (pmm::total_kib(), pmm::free_kib());
+    let used = total.saturating_sub(free);
+    let percent = used * 100 / total.max(1);
+    row("in use", &format!("{} {percent}%", bar(used, total, 40)))
+        + &row("", &format!("{used} KiB out of {total}"))
+        + &row("free", &format!("{free} KiB free"))
+}
+
+/// Days, hours, minutes and seconds.
+fn clock(seconds: u64) -> (u64, u64, u64, u64) {
+    (seconds / 86400, seconds / 3600 % 24, seconds / 60 % 60, seconds % 60)
+}
+
+pub fn uptime() -> String {
+    let (days, h, m, s) = clock(arch::timer_ticks() / TIMER_HZ as u64);
+    row("up for", &format!("{days} days, {h:02}:{m:02}:{s:02}"))
+}
+
+pub fn tasks() -> String {
+    let line = |(id, name, state)| format!("  {id:<6}{name:<16}{state}\n");
+    task::list().into_iter().map(line).collect()
+}
+
+fn system() -> String {
+    format!("Memory\n{}\nTime\n{}\nTasks\n{}", memory(), uptime(), tasks())
+}
+
+/// Titles start at the margin.
+fn color_of(line: &str) -> Color {
+    match line.as_bytes() {
+        [b'[', ..] => Color::LightRed, // [ ERR  ]
+        [] | [b' ', ..] => Color::LightGrey,
+        _ => Color::LightCyan,
+    }
+}
+
+/// Exactly `rows` lines, each as wide as the page: what was there goes. Too long is
+/// cut, and it says so.
+fn fit(text: &str, rows: usize) -> Vec<String> {
+    let mut lines: Vec<&str> = text.trim_start_matches('\n').lines().collect();
+    if lines.len() > rows {
+        lines.truncate(rows - 1);
+        lines.push("  ... the rest is in log");
+    }
+    lines.resize(rows, "");
+    let cut = |line: &str| line.chars().take(WIDTH).collect::<String>();
+    lines.into_iter().map(|line| format!("{:<WIDTH$}", cut(line))).collect()
+}
+
+fn show(page: usize) {
+    console::home();
+    header(page);
+    for (i, line) in fit(&PAGES[page - 1].1(), HEIGHT - HEADER).iter().enumerate() {
+        // Not after the last one, or the screen would scroll.
+        let end = if i + 1 < HEIGHT - HEADER { "\n" } else { "" };
+        console::colored(color_of(line), format_args!("{line}{end}"));
+    }
+}
+
+/// From the shell to the first page, and on at each Tab until the shell is back.
+/// Any other key goes back at once, and is returned: whoever types wants the shell.
+pub fn pages() -> Option<char> {
+    let mut key = None;
+    console::page(true);
+    'pages: for page in 1..=PAGES.len() {
+        loop {
+            show(page);
+            match input::wait_until(arch::timer_ticks() + TIMER_HZ as u64) {
+                None => {} // a second has passed: some of them change
+                Some('\t') => break,
+                Some(c) => {
+                    key = Some(c);
+                    break 'pages;
+                }
+            }
+        }
+    }
+    console::page(false);
+    key.filter(|c| !matches!(c, '\n' | '\x1b'))
+}
+
+pub fn test() {
+    let t = table(&["ab", "c"]);
+    kcheck!(t.iter().all(|row| row.chars().count() == 78));
+    kcheck!(t[0].starts_with("┌────┬──") && t[0].ends_with("─┐"));
+    kcheck!(t[1].starts_with("│ ab │ c  ") && t[1].ends_with(" │"));
+
+    kcheck!(bar(1, 4, 8) == "██░░░░░░" && bar(0, 4, 2) == "░░" && bar(4, 4, 2) == "██");
+    kcheck!(bar(1, 1000, 3) == "█░░" && bar(9, 4, 2) == "██" && bar(0, 0, 2) == "░░");
+    kcheck!(clock(93_784) == (1, 2, 3, 4) && clock(86_399) == (0, 23, 59, 59));
+
+    let long = "x".repeat(200);
+    let page = fit(&format!("\n\na\n{long}\n"), 4);
+    kcheck!(page.len() == 4 && page.iter().all(|l| l.chars().count() == 78));
+    kcheck!(page[0].starts_with("a ") && page[1].starts_with("xx") && page[2].trim().is_empty());
+    let page = fit("1\n2\n3\n4\n5", 4);
+    kcheck!(page.len() == 4 && page[2].starts_with('3') && page[3].contains("log"));
+    kcheck!(fit("1\n2\n3\n4", 4)[3].starts_with('4'));
+}

@@ -12,6 +12,7 @@ use core::arch::x86_64::__cpuid;
 use core::arch::{asm, global_asm};
 use core::ops::Range;
 
+mod acpi;
 mod gdt;
 mod idt;
 mod io;
@@ -36,10 +37,11 @@ pub use keyboard::{KEYMAPS, guess_keymap, keymap, set_keymap};
 pub use pit::{init as timer_init, ticks as timer_ticks};
 pub use serial::put as serial_put;
 pub use switch::{prepare_stack, switch};
-pub use vga::{init as screen_clear, put as screen_put, set_color as screen_color};
+pub use vga::{init as screen_clear, fix as screen_fix, home as screen_home, page as screen_page, put as screen_put, set_color as screen_color};
 
 global_asm!(include_str!("boot.s"));
 
+pub const NAME: &str = "x86-64";
 pub const DEVICES: &str = "VGA screen, serial port, PS/2 keyboard, 8254 timer";
 
 pub const TESTS: &[Suite] = &[
@@ -50,6 +52,7 @@ pub const TESTS: &[Suite] = &[
     ("pit", tests::pit),
     ("keyboard", tests::keyboard),
     ("switch", switch::test),
+    ("acpi", acpi::test),
 ];
 
 /// boot.s maps the first 4 GiB.
@@ -105,6 +108,12 @@ pub fn cpu_name() -> String {
     // Printable ones only: behind a hypervisor anybody may have written it.
     let name = words.flat_map(u32::to_le_bytes).filter(|c| matches!(c, b' '..=b'~'));
     name.map(char::from).collect::<String>().trim().into()
+}
+
+/// Turns the machine off, if its firmware says how. Returns if not.
+pub fn power_off() {
+    irq_disable();
+    let _ = acpi::power_off();
 }
 
 /// Starts the machine again.

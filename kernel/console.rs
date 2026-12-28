@@ -10,7 +10,7 @@
 
 use alloc::string::String;
 use core::fmt::{self, Write};
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::arch;
 use crate::lock::Lock;
@@ -18,8 +18,9 @@ use crate::lock::Lock;
 /// Output channels, one bit each.
 pub const SCREEN: u8 = 1 << 0;
 pub const SERIAL: u8 = 1 << 1;
-/// Memory: what log() gives back.
+/// Memory, for log(): what the boot said, and what the self tests had to add.
 pub const LOG: u8 = 1 << 2;
+pub const DETAILS: u8 = 1 << 3;
 /// For whoever may have cut in on anything: the log has a lock, these have not.
 pub const DEVICES: u8 = SCREEN | SERIAL;
 pub const ALL: u8 = DEVICES | LOG;
@@ -54,14 +55,18 @@ impl Color {
     }
 }
 
-/// What was printed on the LOG channel.
+/// What was printed on LOG or on DETAILS.
 // ponytail: full means full, the end is lost. The boot needs a third of it.
 struct Text {
-    bytes: [u8; 8192],
+    bytes: [u8; SIZE],
     len: usize,
 }
 
-static TEXT: Lock<Text> = Lock::new(Text { bytes: [0; 8192], len: 0 });
+const SIZE: usize = 8192;
+static TEXTS: [(u8, Lock<Text>); 2] = [
+    (LOG, Lock::new(Text { bytes: [0; SIZE], len: 0 })),
+    (DETAILS, Lock::new(Text { bytes: [0; SIZE], len: 0 })),
+];
 
 impl Text {
     fn push(&mut self, c: char) {
@@ -71,24 +76,70 @@ impl Text {
     }
 }
 
-pub fn log() -> String {
+/// `channel` is LOG or DETAILS.
+pub fn log(channel: u8) -> String {
     // Room made before the lock: its holder does nothing but copy.
-    let mut bytes = alloc::vec![0; 8192];
-    let len = TEXT.with(|t| {
-        bytes.copy_from_slice(&t.bytes);
-        t.len
-    });
-    bytes.truncate(len);
+    let mut bytes = alloc::vec![0; SIZE];
+    for (_, text) in TEXTS.iter().filter(|t| t.0 == channel) {
+        let len = text.with(|t| {
+            bytes.copy_from_slice(&t.bytes);
+            t.len
+        });
+        bytes.truncate(len);
+    }
     String::from_utf8(bytes).unwrap_or_default() // whole characters: never fails
 }
 
-pub fn clear() {
+/// A change to the screen, and the same one for a terminal.
+fn control(screen: fn(), serial: &str) {
     let irq = arch::irq_save();
-    arch::screen_clear();
+    screen();
     if has(SERIAL) {
-        "\x1b[2J\x1b[H".bytes().for_each(arch::serial_put);
+        serial.bytes().for_each(arch::serial_put);
     }
     arch::irq_restore(irq);
+}
+
+pub fn clear() {
+    control(arch::screen_clear, "\x1b[2J\x1b[H");
+}
+
+/// Back to the top left corner, to write over what is there.
+pub fn home() {
+    control(arch::screen_home, "\x1b[H");
+}
+
+static PAGE_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// Opens an empty page over everything, or closes it and all is as it was. The
+/// cursor hides while it is open.
+pub fn page(open: bool) {
+    if PAGE_OPEN.swap(open, Ordering::Relaxed) == open {
+        return;
+    }
+    if open {
+        control(|| arch::screen_page(true), "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H");
+    } else {
+        control(|| arch::screen_page(false), "\x1b[?25h\x1b[?1049l");
+    }
+}
+
+/// For who is about to say why the kernel dies: on the devices alone, and not on a
+/// page that vanishes with the terminal's alternate screen.
+pub fn last_words() {
+    set_channels(DEVICES);
+    page(false);
+}
+
+static ERRORS: AtomicBool = AtomicBool::new(false);
+
+/// kerr!() was used.
+pub fn note_error() {
+    ERRORS.store(true, Ordering::Relaxed);
+}
+
+pub fn had_errors() -> bool {
+    ERRORS.load(Ordering::Relaxed)
 }
 
 pub struct Console;
@@ -105,8 +156,8 @@ impl Write for Console {
             if has(SERIAL) {
                 c.encode_utf8(&mut [0; 4]).bytes().for_each(arch::serial_put);
             }
-            if has(LOG) {
-                TEXT.with(|t| t.push(c));
+            for (_, text) in TEXTS.iter().filter(|t| has(t.0)) {
+                text.with(|t| t.push(c));
             }
             arch::irq_restore(irq);
         }
@@ -159,6 +210,7 @@ pub(crate) use krow;
 
 macro_rules! kerr {
     ($($arg:tt)*) => {{
+        $crate::console::note_error();
         $crate::console::colored($crate::console::Color::LightRed, format_args!("[ ERR  ] "));
         $crate::console::kprint!($($arg)*);
     }};

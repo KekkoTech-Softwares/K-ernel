@@ -38,6 +38,7 @@ mod panic;
 mod shell;
 mod task;
 mod task_test;
+mod ui;
 mod version;
 
 use console::{kprint, krow, section};
@@ -57,7 +58,10 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
     // SAFETY: the map the bootloader left, for a kernel that is alone.
     unsafe { mm::init(map, map_bytes) };
 
+    // The log starts below this: its page has a table that says the same.
+    console::set_channels(console::DEVICES);
     version::print();
+    console::set_channels(console::ALL);
 
     section("Hardware");
     krow!("processor", "{}", arch::cpu_name());
@@ -87,9 +91,6 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
     kprint!("{TIMER_HZ} Hz, ticking: wheels up in 30\n");
     ktest::run_live();
     input::choose_keymap();
-    krow!("shell", "type help");
-
-    kprint!("\n7-Adam-15, show this kernel on duty\n\n");
     shell::run()
 }
 

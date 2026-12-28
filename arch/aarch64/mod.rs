@@ -36,6 +36,7 @@ pub use timer::{init as timer_init, ticks as timer_ticks};
 
 global_asm!(include_str!("boot.s"));
 
+pub const NAME: &str = "ARMv8-A";
 pub const DEVICES: &str = "PL011 serial port, GICv3, generic timer";
 
 pub const TESTS: &[Suite] = &[
@@ -113,6 +114,9 @@ pub fn devices() -> [Range<u64>; 3] {
 /// No screen: there is no such thing every ARM machine has.
 pub fn screen_put(_c: char) {}
 pub fn screen_clear() {}
+pub fn screen_fix() {}
+pub fn screen_home() {}
+pub fn screen_page(_open: bool) {}
 pub fn screen_color(_color: u8) {}
 
 /// No keyboard either: whoever is behind the serial port sends characters.
@@ -138,19 +142,30 @@ pub fn cpu_name() -> String {
     format!("ARMv8-A, {maker}, part {:#05x} (id {midr:#010x})", midr >> 4 & 0xFFF)
 }
 
-/// Starts the machine again, if there is a firmware to ask (PSCI). Returns if not.
-pub fn reboot() {
-    const SYSTEM_RESET: u64 = 0x8400_0009;
+/// Asks the firmware (PSCI) for something that ends us. Returns if it was refused,
+/// or if there is nobody to ask.
+fn ask_firmware(what: u64) {
     // SAFETY: the device tree says who answers this call, and nobody comes back
     // from it unless it was refused. If the tree lies this is a fault, and a panic:
     // the machine was on its way out anyway. x0 to x17 are the callee's.
     unsafe {
         match PSCI.load(Ordering::Relaxed) {
-            HVC => asm!("hvc #0", inout("x0") SYSTEM_RESET => _, clobber_abi("C")),
-            SMC => asm!("smc #0", inout("x0") SYSTEM_RESET => _, clobber_abi("C")),
+            HVC => asm!("hvc #0", inout("x0") what => _, clobber_abi("C")),
+            SMC => asm!("smc #0", inout("x0") what => _, clobber_abi("C")),
             _ => {}
         }
     }
+}
+
+/// Turns the machine off. Returns if there is no way.
+pub fn power_off() {
+    irq_disable();
+    ask_firmware(0x8400_0008); // SYSTEM_OFF
+}
+
+/// Starts the machine again. Returns if there is no way.
+pub fn reboot() {
+    ask_firmware(0x8400_0009); // SYSTEM_RESET
 }
 
 /// Once, first thing: the console works from here on, and whatever goes wrong

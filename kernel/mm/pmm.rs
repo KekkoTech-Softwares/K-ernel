@@ -7,6 +7,7 @@
 // keeps interrupts off: ask for many frames at boot, not in a hurry.
 
 use core::ops::Range;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 use super::paging::{kernel_image, phys_to_virt};
 use super::RegionMap;
@@ -215,6 +216,8 @@ pub fn place(
     Ok((ram_end, place))
 }
 
+static TOTAL: AtomicUsize = AtomicUsize::new(0);
+
 /// Nothing to give before init().
 static PMM: Lock<Pmm<'static>> = Lock::new(Pmm::new(&mut [], &mut []));
 
@@ -253,6 +256,7 @@ pub unsafe fn init(map: impl RegionMap, map_bytes: Range<u64>) -> u64 {
         for r in taken.iter().chain([&(place..place + bytes)]) {
             pmm.reserve(r.start, r.end - r.start);
         }
+        TOTAL.store(pmm.free_frames(), Ordering::Relaxed);
     });
     ram_end
 }
@@ -270,6 +274,11 @@ pub fn free_contig(base: u64, count: usize) {
     if let Err(why) = PMM.with(|pmm| pmm.release(base, count)) {
         panic!("pmm: free of {base:#x}: {why}");
     }
+}
+
+/// What was free when the kernel started: what there is to give.
+pub fn total_kib() -> u64 {
+    TOTAL.load(Ordering::Relaxed) as u64 * FRAME_SIZE / 1024
 }
 
 pub fn free_kib() -> u64 {

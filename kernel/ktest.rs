@@ -9,12 +9,12 @@
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use crate::console::{self, kerr, kprint};
-use crate::{arch, fdt_test, input, mm, shell, task_test};
+use crate::{arch, fdt_test, input, mm, shell, task_test, ui};
 
 pub type Suite = (&'static str, fn());
 
 const LIVE: &[Suite] = &[("task", task_test::run)];
-const OTHERS: &[Suite] = &[("fdt", fdt_test::run), ("input", input::test), ("shell", shell::test)];
+const OTHERS: &[Suite] = &[("fdt", fdt_test::run), ("input", input::test), ("shell", shell::test), ("ui", ui::test)];
 
 static CHECKS: AtomicU32 = AtomicU32::new(0);
 static FAILED: AtomicU32 = AtomicU32::new(0);
@@ -53,11 +53,11 @@ pub fn run_live() {
 /// Details on the serial port only, the verdict on every channel.
 fn run_suites(what: &str, suites: impl Iterator<Item = &'static Suite>) {
     let start = totals();
-    let before = console::set_channels(console::SERIAL | console::LOG);
-    kprint!("\n---- self tests: {what} ----\n");
+    let before = console::set_channels(console::SERIAL | console::DETAILS);
+    kprint!("\nSelf tests: {what}\n");
     for (name, suite) in suites {
         let (checks, failed) = totals();
-        kprint!("{name:<10}");
+        kprint!("  {name:<12}");
         suite();
         let (checks, failed) = (totals().0 - checks, totals().1 - failed);
         kprint!("  {}/{checks}\n", checks - failed);

@@ -19,6 +19,20 @@ pub unsafe fn inb(port: u16) -> u8 {
     value
 }
 
+/// # Safety
+/// As `outb`.
+pub unsafe fn outw(port: u16, value: u16) {
+    unsafe { asm!("out dx, ax", in("dx") port, in("ax") value, options(nostack, preserves_flags)) }
+}
+
+/// # Safety
+/// As `inb`.
+pub unsafe fn inw(port: u16) -> u16 {
+    let value;
+    unsafe { asm!("in ax, dx", in("dx") port, out("ax") value, options(nostack, preserves_flags)) }
+    value
+}
+
 /// `outb`, then one idle bus cycle. ISA-era parts (8259, 8254) drop the second
 /// of two back-to-back writes. Port 0x80 is the POST diagnostic latch, unused
 /// after the BIOS, so writing there only takes time.

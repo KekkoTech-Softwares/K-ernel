@@ -11,7 +11,7 @@ Un kernel a 64 bit per x86-64 e ARMv8 scritto da zero, in Rust.
 
 K-ernel is an operating-system kernel written from scratch. The goal is a
 secure and fast kernel for PCs and servers, with Rust wherever a mistake would
-be a memory bug. It is **pre-alpha** (version 0.4.0, "Leonardo"): not usable
+be a memory bug. It is **pre-alpha** (version 0.5.0, "Leonardo"): not usable
 for real work yet.
 
 It uses no standard library: the code runs *freestanding*, with no operating
@@ -148,6 +148,7 @@ arch/x86_64/gdt.rs    GDT, TSS and the interrupt stacks
 arch/x86_64/idt.rs    IDT, entry stubs, dispatcher and register dump
 arch/x86_64/pic.rs    8259A pair: remapped off the exception vectors, masks, EOI
 arch/x86_64/pit.rs    8254 timer: 100 Hz on IRQ 0, 64-bit tick counter
+arch/x86_64/acpi.rs   Turning the machine off
 arch/x86_64/keyboard.rs PS/2 keyboard, US and Italian layouts
 arch/x86_64/paging.rs What the bits of a page table entry mean
 arch/x86_64/probe.rs  Touches an address to see whether it faults, for the self tests
@@ -172,6 +173,7 @@ kernel/mm/paging.rs   Page tables, common to the two machines
 kernel/mm/heap.rs     Dynamic memory, behind Box, Vec and the others
 kernel/lock.rs        Data shared with interrupt handlers
 kernel/shell.rs       The prompt and its commands
+kernel/ui.rs          The table at the top and the pages behind Tab
 kernel/task.rs        Kernel tasks and the scheduler: round robin, 10 ms each
 kernel/**/*_test.rs   Self tests, broken maps and forbidden accesses included
 easter-egg/           The first C files of the kernel, as they were written
@@ -236,7 +238,7 @@ Copyright © 2026 KekkoTech Softwares (Matteo Checcacci).
 
 K-ernel è un kernel di sistema operativo scritto da zero. L'obiettivo è un
 kernel per PC e server, sicuro e veloce, con Rust ovunque un errore sarebbe un
-bug di memoria. È in **pre-alpha** (versione 0.4.0, "Leonardo"): non è ancora
+bug di memoria. È in **pre-alpha** (versione 0.5.0, "Leonardo"): non è ancora
 utilizzabile per lavoro vero.
 
 Non usa alcuna libreria standard: il codice gira *freestanding*, senza nessun
@@ -375,6 +377,7 @@ arch/x86_64/gdt.rs    GDT, TSS e gli stack di interrupt
 arch/x86_64/idt.rs    IDT, stub di ingresso, dispatcher e dump dei registri
 arch/x86_64/pic.rs    Coppia 8259A: rimappata fuori dai vettori delle eccezioni, maschere, EOI
 arch/x86_64/pit.rs    Timer 8254: 100 Hz su IRQ 0, contatore di tick a 64 bit
+arch/x86_64/acpi.rs   Spegnimento della macchina
 arch/x86_64/keyboard.rs Tastiera PS/2, layout US e italiano
 arch/x86_64/paging.rs Che cosa significano i bit di una voce delle page table
 arch/x86_64/probe.rs  Tocca un indirizzo per vedere se dà un fault, per i self test
@@ -399,6 +402,7 @@ kernel/mm/paging.rs   Page table, comuni alle due macchine
 kernel/mm/heap.rs     Memoria dinamica, dietro a Box, Vec e gli altri
 kernel/lock.rs        Dati condivisi con i gestori di interrupt
 kernel/shell.rs       Il prompt e i suoi comandi
+kernel/ui.rs          La tabella in alto e le pagine dietro a Tab
 kernel/task.rs        Task del kernel e scheduler: a turno, 10 ms ciascuno
 kernel/**/*_test.rs   Self test, comprese mappe malformate e accessi vietati
 easter-egg/           I primi file C del kernel, così come furono scritti

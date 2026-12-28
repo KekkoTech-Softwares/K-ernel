@@ -99,15 +99,24 @@ fn forget() {
     QUEUE.with(|q| q.len = 0);
 }
 
-/// Waits for it.
+/// Waits for it until that tick of the timer.
 // ponytail: looks again at every tick, 10 ms. A task that sleeps until there is
 // something to read, when more than one needs it.
-pub fn wait() -> char {
+pub fn wait_until(tick: u64) -> Option<char> {
     loop {
-        if let Some(c) = read() {
+        let c = read();
+        if c.is_some() || arch::timer_ticks() >= tick {
             return c;
         }
         task::sleep(1);
+    }
+}
+
+pub fn wait() -> char {
+    loop {
+        if let Some(c) = wait_until(u64::MAX) {
+            return c;
+        }
     }
 }
 

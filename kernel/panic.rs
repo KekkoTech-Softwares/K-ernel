@@ -32,7 +32,7 @@ fn panic(info: &PanicInfo) -> ! {
     arch::irq_disable();
 
     if !PANICKING.swap(true, Ordering::Relaxed) {
-        console::set_channels(console::DEVICES);
+        console::last_words();
         console::set_color(Color::LightRed);
         kprint!("\nKERNEL PANIC: {}", info.message());
         if let Some(l) = info.location() {
