@@ -5,17 +5,52 @@
 
 use core::arch::asm;
 use core::arch::x86_64::__cpuid;
-
+use core::ops::Range;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use crate::mm::paging::{Access, Entry, phys_to_virt};
+use crate::RacyCell;
+use crate::mm::paging::{Access, DIRECT_MAP, Entry, image_phys, phys_to_virt};
 
 const PRESENT: u64 = 1 << 0;
 const WRITE: u64 = 1 << 1;
 const USER: u64 = 1 << 2;
+/// Entry 1 of the table of memory types, see activate().
+const WRITE_THROUGH: u64 = 1 << 3;
 const HUGE: u64 = 1 << 7; // in a page directory: 2 MiB, no table below
 const NO_EXECUTE: u64 = 1 << 63;
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
+
+/// Maps the screen in the tables of boot.s, that stop at 4 GiB: some are further up.
+/// False: it cannot be reached.
+pub fn early_map(range: &Range<u64>) -> bool {
+    #[repr(C, align(4096))]
+    struct Table([u64; 512]);
+    static TABLES: RacyCell<[Table; 2]> = RacyCell::new([const { Table([0; 512]) }; 2]);
+    const GIB: u64 = 1 << 30;
+    if range.end <= super::BOOT_MAPPED {
+        return true;
+    }
+    if range.end > phys_limit() || range.start / GIB != (range.end - 1) / GIB {
+        return false;
+    }
+    let live = |phys| (DIRECT_MAP + phys) as *mut [u64; 512];
+    // SAFETY: at boot, once, with nothing else changing the tables; the two added are
+    // part of the image, and empty places are all that is filled.
+    unsafe {
+        let [upper, lower] = &mut *TABLES.get();
+        for (i, entry) in lower.0.iter_mut().enumerate() {
+            let phys = range.start / GIB * GIB + i as u64 * (2 << 20);
+            *entry = page(phys, Access::Data, true);
+        }
+        let lower = table(image_phys(&raw const *lower as u64), false);
+        let slot = &mut (*live(root()))[256 + (range.start >> 39) as usize];
+        if *slot & PRESENT == 0 {
+            *slot = table(image_phys(&raw const *upper as u64), false);
+        }
+        (*live(*slot & ADDRESS))[(range.start / GIB % 512) as usize] = lower;
+    }
+    true
+}
 
 /// First physical address the kernel will never use: past what the CPU can
 /// address, or past the 64 TiB set aside for the direct map.
@@ -35,9 +70,12 @@ pub fn page(phys: u64, access: Access, huge: bool) -> u64 {
     let flags = match access {
         Access::Code => 0,
         Access::ReadOnly => NO_EXECUTE,
-        // The firmware marks device ranges uncacheable in the MTRRs, and those
-        // win over what is written here.
-        Access::Data | Access::Device => NO_EXECUTE | WRITE,
+        // The firmware marks the registers of devices uncacheable in the MTRRs, and
+        // those win over what is written here.
+        Access::Data => NO_EXECUTE | WRITE,
+        // The only one here is the screen: writes can be gathered, and it is many
+        // times faster.
+        Access::Device => NO_EXECUTE | WRITE | WRITE_THROUGH,
         Access::UserCode => USER,
         Access::UserReadOnly => USER | NO_EXECUTE,
         Access::UserData => USER | NO_EXECUTE | WRITE,
@@ -101,8 +139,12 @@ pub unsafe fn enter(space: Option<u64>) {
 pub unsafe fn activate(root: u64) {
     // No entry is global, so this also forgets every older translation.
     KERNEL_ROOT.store(root, Ordering::Relaxed);
-    // SAFETY: per the caller.
-    unsafe { asm!("mov cr3, {}", in(reg) root, options(nostack, preserves_flags)) }
+    // SAFETY: per the caller. The memory types are the ones of a CPU out of reset, but
+    // for number 1, write-through, that becomes write-combining: no page in use has it.
+    unsafe {
+        asm!("wrmsr", in("ecx") 0x277, in("eax") 0x0007_0106, in("edx") 0x0007_0406, options(nostack));
+        asm!("mov cr3, {}", in(reg) root, options(nostack, preserves_flags));
+    }
 }
 
 pub fn root() -> u64 {

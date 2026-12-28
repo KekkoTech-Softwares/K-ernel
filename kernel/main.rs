@@ -71,7 +71,7 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
 
     section("Hardware");
     krow!("processor", "{}", arch::cpu_name());
-    krow!("devices", "{}", arch::DEVICES);
+    krow!("devices", "{}", arch::hardware());
 
     section("Memory");
     krow!("free RAM", "{}", ui::size(pmm::free_kib()));

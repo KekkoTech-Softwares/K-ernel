@@ -15,6 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     qemu-system-x86 \
     qemu-system-arm \
     grub-pc-bin \
+    grub-efi-amd64-bin \
     grub-common \
     xorriso \
     mtools \

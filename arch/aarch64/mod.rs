@@ -40,7 +40,6 @@ global_asm!(include_str!("boot.s"));
 pub const NAME: &str = "ARMv8-A";
 /// How ELF files call this machine.
 pub const ELF_MACHINE: u16 = 183;
-pub const DEVICES: &str = "PL011 serial port, GICv3, generic timer";
 
 pub const TESTS: &[Suite] = &[
     ("cpu", tests::cpu),
@@ -133,6 +132,10 @@ pub fn guess_keymap() -> Option<usize> {
 }
 
 /// What the CPU says of itself: who made it, and which one it is.
+pub fn hardware() -> String {
+    "PL011 serial port, GICv3, generic timer".into()
+}
+
 pub fn cpu_name() -> String {
     let midr: u64;
     // SAFETY: only reads the register.

@@ -244,16 +244,21 @@ pub fn init(ram: impl RegionMap, ram_end: u64) {
                 && !regions().any(|(at, r)| !r.available && overlap(&at, p))
     };
     let ram_end = ram_end.max(arch::ALWAYS_MAPPED).next_multiple_of(HUGE_PAGE);
+    // Mapped further down, in their own way.
+    let is_device = |p: &Range<u64>| arch::devices().into_iter().any(|d| overlap(&d, p));
     for start in (0..ram_end).step_by(HUGE_PAGE as usize) {
         let block = start..start + HUGE_PAGE;
-        if is_ram(&block) && !overlap(&block, &read_only) {
+        if is_ram(&block) && !overlap(&block, &read_only) && !is_device(&block) {
             must_map(root, DIRECT_MAP + start, start, Access::Data, true);
             continue;
         }
         if start >= arch::ALWAYS_MAPPED && !regions().any(|(at, _)| overlap(&at, &block)) {
             continue; // nothing at all in there
         }
-        for phys in block.step_by(PAGE as usize).filter(|&p| is_ram(&(p..p + PAGE))) {
+        for phys in block.step_by(PAGE as usize).filter(|&p| {
+            let page = p..p + PAGE;
+            is_ram(&page) && !is_device(&page)
+        }) {
             let access = if read_only.contains(&phys) { Access::ReadOnly } else { Access::Data };
             must_map(root, DIRECT_MAP + phys, phys, access, false);
         }

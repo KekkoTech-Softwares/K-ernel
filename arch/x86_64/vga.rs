@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
 //
-// vga.rs — 80x25 text terminal: a grid of 2-byte cells at 0xB8000, character
-// in the low byte, colour in the high one.
+// vga.rs — 80x25 text terminal: a grid of 2-byte cells, character in the low byte,
+// colour in the high one. The VGA shows the ones at 0xB8000 by itself; where the
+// screen is made of pixels, framebuffer.rs draws them.
 
-use crate::mm::paging::DIRECT_MAP;
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+use super::framebuffer;
 use super::io::outb;
 use crate::RacyCell;
+use crate::mm::paging::DIRECT_MAP;
+use crate::multiboot::Framebuffer;
 
-const WIDTH: usize = 80;
-const HEIGHT: usize = 25;
+pub const WIDTH: usize = 80;
+pub const HEIGHT: usize = 25;
 const BUFFER: *mut u16 = (DIRECT_MAP + 0xB8000) as *mut u16;
 
 struct Screen {
@@ -28,6 +33,32 @@ impl Screen {
 }
 
 static SCREEN: RacyCell<Screen> = RacyCell::new(Screen::new(0));
+
+/// What is on the glass, so as to draw only what changes: writing there is slow, and
+/// reading much more so.
+static CELLS: RacyCell<[u16; WIDTH * HEIGHT]> = RacyCell::new([0; WIDTH * HEIGHT]);
+/// None: the VGA, in text mode.
+static PIXELS: RacyCell<Option<Framebuffer>> = RacyCell::new(None);
+/// The cell with the cursor drawn in it.
+static CURSOR: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+pub fn pixels() -> Option<Framebuffer> {
+    // SAFETY: written once, by start(), before anybody asks.
+    unsafe { *PIXELS.get() }
+}
+
+/// Once, first thing.
+pub fn start(fb: Option<Framebuffer>) {
+    // SAFETY: nothing has been written on the screen yet.
+    unsafe { *PIXELS.get() = fb };
+    if let Some(fb) = &fb {
+        framebuffer::clear(fb);
+    }
+    // Not what is there, whatever it is: init() writes all of them.
+    // SAFETY: as above.
+    unsafe { *CELLS.get() = [u16::MAX; WIDTH * HEIGHT] };
+    init();
+}
 
 /// The screen under the page that is open.
 static COVERED: RacyCell<(Screen, [u16; WIDTH * HEIGHT])> =
@@ -49,17 +80,24 @@ impl Screen {
         c as u16 | (self.attr as u16) << 8
     }
 
-    /// Volatile: the effect is on the glass, where the compiler cannot see it.
     fn store(&self, at: usize, cell: u16) {
-        assert!(at < WIDTH * HEIGHT);
-        // SAFETY: inside the buffer, which boot.s mapped.
-        unsafe { BUFFER.add(at).write_volatile(cell) }
+        // SAFETY: as for SCREEN, and only these two functions use it.
+        let known = unsafe { &mut (*CELLS.get())[at] };
+        if core::mem::replace(known, cell) == cell {
+            return;
+        }
+        match pixels() {
+            Some(fb) => framebuffer::draw(&fb, at, cell, false),
+            // Volatile: the effect is on the glass, where the compiler cannot see it.
+            // SAFETY: inside the buffer, or the line above would have panicked. boot.s
+            // mapped it.
+            None => unsafe { BUFFER.add(at).write_volatile(cell) },
+        }
     }
 
     fn load(&self, at: usize) -> u16 {
-        assert!(at < WIDTH * HEIGHT);
         // SAFETY: as above.
-        unsafe { BUFFER.add(at).read_volatile() }
+        unsafe { (*CELLS.get())[at] }
     }
 
     fn newline(&mut self) {
@@ -106,6 +144,16 @@ impl Screen {
     fn update_cursor(&self) {
         // Past the end it cannot be seen.
         let at = if self.cursor { self.row * WIDTH + self.column } else { WIDTH * HEIGHT };
+        if let Some(fb) = pixels() {
+            let before = CURSOR.swap(at, Ordering::Relaxed);
+            if before != at && before < WIDTH * HEIGHT {
+                framebuffer::draw(&fb, before, self.load(before), false);
+            }
+            if at < WIDTH * HEIGHT {
+                framebuffer::draw(&fb, at, self.load(at), true);
+            }
+            return;
+        }
         let [high, low] = (at as u16).to_be_bytes();
         // SAFETY: only moves the cursor.
         unsafe {

@@ -12,14 +12,17 @@ use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::gdt::{self, TablePointer};
-use super::{pic, pit};
+use super::{apic, pic, pit};
 use crate::task::{self, Outcome};
 use crate::{RacyCell, syscall};
 use crate::console::{self, Color, kprint};
 
 /// After the exceptions and the lines of the PIC: how programs call the kernel.
 pub const SYSCALL: usize = pic::VECTOR_BASE + pic::LINES;
-pub const STUBS: usize = SYSCALL + 1;
+/// The two of apic.rs.
+pub const TIMER: usize = SYSCALL + 1;
+pub const SPURIOUS: usize = SYSCALL + 2;
+pub const STUBS: usize = SYSCALL + 3;
 const EXCEPTIONS: usize = 32;
 pub const STUB_SIZE: usize = 16;
 
@@ -349,6 +352,16 @@ pub unsafe fn enter_user(entry: u64, stack: u64, argument: u64) -> ! {
 }
 
 fn device(irq: usize) {
+    match irq + pic::VECTOR_BASE {
+        TIMER => {
+            pit::tick();
+            apic::eoi();
+            task::tick(); // after the line above: it may come back much later
+            return;
+        }
+        SPURIOUS => return, // nobody was behind it, and nobody waits for an answer
+        _ => {}
+    }
     // Lines 7 and 15 can be reported with nobody behind them: no device to
     // serve, and pic::eoi() knows how to answer.
     if !pic::is_spurious(irq) {

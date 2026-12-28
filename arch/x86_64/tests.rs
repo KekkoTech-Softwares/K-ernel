@@ -15,8 +15,7 @@ use core::sync::atomic::Ordering::Relaxed;
 use super::gdt::{self, Tss};
 use super::idt::{self, Gate};
 use super::keyboard::Decoder;
-use super::vga;
-use super::{pic, pit, probe};
+use super::{apic, framebuffer, pic, pit, probe, vga};
 use crate::ktest::kcheck;
 use crate::mm::paging::{DIRECT_MAP, Fault};
 
@@ -167,7 +166,7 @@ pub fn idt() {
     // value in every register that must come out as it went in. The only open
     // line is closed meanwhile: IF is under test, not the timer.
     let bp = &idt::BREAKPOINT;
-    pic::mask(pit::IRQ);
+    pit::hold(true);
     bp.expected.store(true, Relaxed);
     let before = bp.hits.load(Relaxed);
     let (after, intact): (u64, u64);
@@ -200,7 +199,7 @@ pub fn idt() {
             out("r11") _, out("r12") _, out("r13") _, out("r14") _, out("r15") _,
         );
     }
-    pic::unmask(pit::IRQ);
+    pit::hold(false);
     kcheck!(bp.hits.load(Relaxed) == before + 1);
     kcheck!(bp.rip.load(Relaxed) == after);
     kcheck!(bp.error.load(Relaxed) == 0); // the zero the stub made up
@@ -218,9 +217,15 @@ pub fn pit() {
     kcheck!(pit::divisor(pit::HARDWARE_MIN_HZ - 1) == 0xFFFF);
     kcheck!((pit::MIN_HZ..=pit::MAX_HZ).all(|hz| pit::divisor(hz) != 0));
 
-    kcheck!(pit::ticks() == 0); // interrupts are still off
-    // Open means irq_register() ran: nothing else opens a line.
-    kcheck!(pic::masks() & 1 << pit::IRQ == 0);
+    // Interrupts are still off, but for a tick that was already on its way when idt()
+    // let them in for a moment.
+    kcheck!(pit::ticks() <= 1);
+    // Open, and only one of the two: with both, time would run twice as fast.
+    let old = pic::masks() & 1 << pit::IRQ == 0;
+    // Vector 49, and again at each end.
+    let new = apic::is_active() && apic::read(apic::TIMER) & 0x3_00FF == 0x2_0031;
+    kcheck!(old != new);
+    kcheck!(!apic::is_active() || apic::read(0x350) & 0x1_0700 == 0x700); // the 8259s pass
 }
 
 pub fn keyboard() {
@@ -264,6 +269,8 @@ pub fn keyboard() {
 
     // What can be typed can be shown.
     kcheck!(crate::input::EXTRA.chars().chain("─│┌┐└┘┬┴█▀▄░".chars()).all(|c| vga::glyph(c) != b'?'));
+    let shown = ('!'..='~').chain(crate::input::EXTRA.chars()).chain("─│┌┐└┘┬┴█▀▄░".chars());
+    kcheck!(shown.into_iter().all(|c| framebuffer::has_glyph(vga::glyph(c))));
 
     // Every byte, in every state: no key is outside the tables.
     for keymap in 0..2 {

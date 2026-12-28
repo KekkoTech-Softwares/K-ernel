@@ -23,7 +23,7 @@ SECTIONS
 
     .boot :
     {
-        KEEP(*(.multiboot)) /* first: GRUB only searches the first 8 KiB */
+        KEEP(*(.multiboot)) /* first: GRUB only searches the first 32 KiB */
         *(.boot)
     }
 

@@ -28,7 +28,7 @@ KERNEL  := $(BUILD)/kernel.elf
 # overflow-checks: off by default in an optimized build. Here an arithmetic
 #   overflow on an address has to stop the machine, not wrap around.
 # max-page-size: the default would align the file to 2 MiB, pushing the Multiboot
-#   header past the 8 KiB where GRUB looks for it.
+#   header past the 32 KiB where GRUB looks for it.
 # The linker is the one that comes with rustc.
 RUSTFLAGS := --edition 2024 --crate-type bin --crate-name kernel \
              -O -D warnings -C panic=abort -C relocation-model=static \
@@ -40,7 +40,7 @@ USER_RUSTFLAGS := --edition 2024 --crate-type bin -O -D warnings -C panic=abort 
                   -C link-arg=-Tuser/program.ld -C link-arg=-zmax-page-size=4096
 
 # boot.s is among them: mod.rs includes it.
-SOURCES := $(shell find $(KERNEL_DIR) $(ARCH_DIR) -name '*.rs' -o -name '*.s')
+SOURCES := $(shell find $(KERNEL_DIR) $(ARCH_DIR) -name '*.rs' -o -name '*.s' -o -name '*.cp437')
 
 # User programs: a crate each, linked at an address of their own, and put inside the
 # kernel, which finds them through this variable.

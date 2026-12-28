@@ -35,11 +35,11 @@ the hardware what it actually loaded, and tries what must not work.
 
 |                | x86-64                         | ARMv8-A (aarch64)                  |
 | -------------- | ------------------------------ | ---------------------------------- |
-| Boot           | GRUB, Multiboot                | Linux boot protocol, from EL1 or EL2 |
-| Memory map     | from Multiboot                 | from the device tree               |
+| Boot           | GRUB, BIOS or UEFI             | Linux boot protocol, from EL1 or EL2 |
+| Memory map     | from Multiboot 2               | from the device tree               |
 | Interrupts     | 8259A                          | GICv3                              |
-| Timer          | 8254                           | generic timer                      |
-| Output         | VGA text, COM1                 | PL011                              |
+| Timer          | local APIC, or 8254            | generic timer                      |
+| Output         | VGA text or pixels, COM1       | PL011                              |
 | Input          | PS/2 keyboard, COM1            | PL011                              |
 | Tried on       | QEMU                           | QEMU `virt`, also on an Apple M5   |
 
@@ -138,7 +138,7 @@ gdb-multiarch build/x86_64/kernel.elf -ex 'target remote :1234' -ex 'break kerne
 ### Project layout
 
 ```
-arch/x86_64/boot.s    Multiboot header, checks on the CPU, boot page tables, jump to 64-bit
+arch/x86_64/boot.s    Multiboot 2 header, checks on the CPU, boot page tables, jump to 64-bit
 arch/x86_64/linker.ld Memory layout: loaded at 1 MiB, linked in the upper half
 arch/x86_64/mod.rs    Root of the machine layer: what the rest of the kernel may ask of it
 arch/x86_64/io.rs     Port I/O (inb/outb)
@@ -147,7 +147,9 @@ arch/x86_64/vga.rs    80x25 terminal on the VGA text buffer at physical 0xB8000
 arch/x86_64/gdt.rs    GDT, TSS and the interrupt stacks
 arch/x86_64/idt.rs    IDT, entry stubs, dispatcher and register dump
 arch/x86_64/pic.rs    8259A pair: remapped off the exception vectors, masks, EOI
-arch/x86_64/pit.rs    8254 timer: 100 Hz on IRQ 0, 64-bit tick counter
+arch/x86_64/framebuffer.rs  The same terminal in pixels, for UEFI (font: GNU Unifont)
+arch/x86_64/apic.rs   Timer inside the CPU: 100 Hz
+arch/x86_64/pit.rs    64-bit tick counter, waits, and the 8254 for who has no APIC
 arch/x86_64/acpi.rs   Turning the machine off
 arch/x86_64/keyboard.rs PS/2 keyboard, US and Italian layouts
 arch/x86_64/paging.rs What the bits of a page table entry mean
@@ -166,7 +168,7 @@ kernel/panic.rs       The last words of a kernel that cannot go on
 kernel/input.rs       What is typed, from the keyboard or from a serial port
 kernel/ktest.rs       Boot-time self-test runner
 kernel/version.rs     Name and version
-kernel/multiboot.rs   Memory map of a PC: untrusted input, every length checked
+kernel/multiboot.rs   Memory map and screen of a PC: untrusted input, every length checked
 kernel/fdt.rs         Device tree of an ARM machine: untrusted input as well
 kernel/mm/pmm.rs      Physical memory manager: a bitmap, one bit per 4 KiB frame
 kernel/mm/paging.rs   Page tables, common to the two machines
@@ -268,11 +270,11 @@ deve funzionare.
 
 |                | x86-64                         | ARMv8-A (aarch64)                  |
 | -------------- | ------------------------------ | ---------------------------------- |
-| Boot           | GRUB, Multiboot                | protocollo di Linux, da EL1 o EL2  |
-| Memory map     | da Multiboot                   | dal device tree                    |
+| Boot           | GRUB, BIOS or UEFI             | protocollo di Linux, da EL1 o EL2  |
+| Memory map     | da Multiboot 2                 | dal device tree                    |
 | Interrupt      | 8259A                          | GICv3                              |
-| Timer          | 8254                           | timer generico                     |
-| Output         | testo VGA, COM1                | PL011                              |
+| Timer          | local APIC, or 8254            | timer generico                     |
+| Output         | testo VGA o pixel, COM1        | PL011                              |
 | Input          | tastiera PS/2, COM1            | PL011                              |
 | Provato su     | QEMU                           | QEMU `virt`, anche su un Apple M5  |
 
@@ -372,7 +374,7 @@ gdb-multiarch build/x86_64/kernel.elf -ex 'target remote :1234' -ex 'break kerne
 ### Struttura del progetto
 
 ```
-arch/x86_64/boot.s    Header Multiboot, controlli sulla CPU, page table di boot, salto a 64 bit
+arch/x86_64/boot.s    Header Multiboot 2, controlli sulla CPU, page table di boot, salto a 64 bit
 arch/x86_64/linker.ld Layout di memoria: caricato a 1 MiB, linkato nella metà alta
 arch/x86_64/mod.rs    Radice del livello macchina: cosa il resto del kernel può chiedergli
 arch/x86_64/io.rs     Port I/O (inb/outb)
@@ -381,7 +383,9 @@ arch/x86_64/vga.rs    Terminale 80x25 sul VGA text buffer, all'indirizzo fisico 
 arch/x86_64/gdt.rs    GDT, TSS e gli stack di interrupt
 arch/x86_64/idt.rs    IDT, stub di ingresso, dispatcher e dump dei registri
 arch/x86_64/pic.rs    Coppia 8259A: rimappata fuori dai vettori delle eccezioni, maschere, EOI
-arch/x86_64/pit.rs    Timer 8254: 100 Hz su IRQ 0, contatore di tick a 64 bit
+arch/x86_64/framebuffer.rs  Lo stesso terminale in pixel, per UEFI (font: GNU Unifont)
+arch/x86_64/apic.rs   Timer dentro la CPU: 100 Hz
+arch/x86_64/pit.rs    Contatore di tick a 64 bit, attese, e l'8254 per chi non ha APIC
 arch/x86_64/acpi.rs   Spegnimento della macchina
 arch/x86_64/keyboard.rs Tastiera PS/2, layout US e italiano
 arch/x86_64/paging.rs Che cosa significano i bit di una voce delle page table
@@ -400,7 +404,7 @@ kernel/panic.rs       Le ultime parole di un kernel che non può continuare
 kernel/input.rs       Ciò che si scrive, dalla tastiera o da una seriale
 kernel/ktest.rs       Esecuzione dei self test al boot
 kernel/version.rs     Nome e versione
-kernel/multiboot.rs   Memory map di un PC: input non fidato, ogni lunghezza verificata
+kernel/multiboot.rs   Memory map e schermo di un PC: input non fidato, ogni lunghezza verificata
 kernel/fdt.rs         Device tree di una macchina ARM: anche questo non fidato
 kernel/mm/pmm.rs      Gestore della memoria fisica: una bitmap, un bit per frame da 4 KiB
 kernel/mm/paging.rs   Page table, comuni alle due macchine

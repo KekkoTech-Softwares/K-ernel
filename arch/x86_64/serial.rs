@@ -5,6 +5,8 @@
 // can send it to the host terminal. Polled on the way out, by interrupt on the way
 // in.
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use super::idt::irq_register;
 use super::io::{inb, outb};
 use crate::input;
@@ -17,8 +19,25 @@ const FIFO_CTRL: u16 = COM1 + 2;
 const LINE_CTRL: u16 = COM1 + 3;
 const MODEM_CTRL: u16 = COM1 + 4;
 const LINE_STATUS: u16 = COM1 + 5;
+const SCRATCH: u16 = COM1 + 7; // does nothing, and remembers
+
+/// Few PCs still have one, and waiting for it to be ready would be for ever.
+static PRESENT: AtomicBool = AtomicBool::new(false);
+
+pub fn is_present() -> bool {
+    PRESENT.load(Ordering::Relaxed)
+}
 
 pub fn init() {
+    // SAFETY: nothing depends on that register.
+    let present = [0x5A, 0xA5].iter().all(|&byte| unsafe {
+        outb(SCRATCH, byte);
+        inb(SCRATCH) == byte
+    });
+    PRESENT.store(present, Ordering::Relaxed);
+    if !present {
+        return;
+    }
     // SAFETY: the documented 16550 setup sequence, on its own ports.
     unsafe {
         outb(INT_ENABLE, 0x00); // no interrupts, until listen()
@@ -32,6 +51,9 @@ pub fn init() {
 }
 
 pub fn put(c: u8) {
+    if !is_present() {
+        return;
+    }
     if c == b'\n' {
         put(b'\r'); // terminals expect CRLF
     }
@@ -65,6 +87,9 @@ fn on_interrupt() {
 
 /// From here on, what arrives is input.
 pub fn listen() {
+    if !is_present() {
+        return;
+    }
     irq_register(IRQ, on_interrupt);
     // SAFETY: an interrupt for each byte received, and for nothing else.
     unsafe { outb(INT_ENABLE, 0x01) }

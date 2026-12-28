@@ -7,12 +7,15 @@
 // provides the same ones. Every submodule is private, so generic code cannot
 // reach a port or a descriptor even by mistake.
 
+use alloc::format;
 use alloc::string::String;
 use core::arch::x86_64::{__cpuid, __cpuid_count};
 use core::arch::{asm, global_asm};
 use core::ops::Range;
 
 mod acpi;
+mod apic;
+mod framebuffer;
 mod gdt;
 mod idt;
 mod io;
@@ -29,7 +32,7 @@ mod vga;
 
 use crate::ktest::Suite;
 use crate::mm::RegionMap;
-use crate::multiboot::MemoryMap;
+use crate::multiboot::Info;
 
 pub use entry::phys_limit;
 pub use gdt::{boot_stack as boot_stack_top, kernel_stack, stack_guards};
@@ -45,14 +48,13 @@ global_asm!(include_str!("boot.s"));
 pub const NAME: &str = "x86-64";
 /// How ELF files call this machine.
 pub const ELF_MACHINE: u16 = 62;
-pub const DEVICES: &str = "VGA screen, serial port, PS/2 keyboard, 8254 timer";
 
 pub const TESTS: &[Suite] = &[
     ("cpu", tests::cpu),
     ("gdt", tests::gdt),
     ("pic", tests::pic),
     ("idt", tests::idt),
-    ("pit", tests::pit),
+    ("timer", tests::pit),
     ("keyboard", tests::keyboard),
     ("switch", switch::test),
     ("acpi", acpi::test),
@@ -72,14 +74,25 @@ pub fn load_address() -> u64 {
 /// Nothing to do: every mapping goes through the caches, boot.s's included.
 pub fn flush_cache(_at: *const u8, _len: u64) {}
 
-/// Registers outside what ALWAYS_MAPPED covers.
-pub fn devices() -> [Range<u64>; 0] {
-    []
+/// What is not to be mapped as memory: a screen made of pixels.
+pub fn devices() -> impl Iterator<Item = Range<u64>> {
+    vga::pixels().into_iter().map(|fb| fb.range())
 }
 
-/// What a Multiboot bootloader leaves in eax. Not the header magic (0x1BADB002)
+/// What the kernel found to work with, for the boot page.
+pub fn hardware() -> String {
+    let screen = match vga::pixels() {
+        Some(fb) => format!("{}x{} screen", fb.width, fb.height),
+        None => "VGA screen".into(),
+    };
+    let serial = if serial::is_present() { ", serial port" } else { "" };
+    let timer = if apic::is_active() { "APIC" } else { "8254" };
+    format!("{screen}{serial}, {timer} timer")
+}
+
+/// What a Multiboot 2 bootloader leaves in eax. Not the header magic (0xE85250D6)
 /// it looks for inside the kernel.
-const BOOTLOADER_MAGIC: u64 = 0x2BAD_B002;
+const BOOTLOADER_MAGIC: u64 = 0x36D7_6289;
 
 /// Once, first thing: the console works from here on. Returns the memory map,
 /// and the physical range it is in.
@@ -88,18 +101,24 @@ const BOOTLOADER_MAGIC: u64 = 0x2BAD_B002;
 /// The arguments are the ones boot.s gave to kernel_main().
 pub unsafe fn init(magic: u64, mb_info: u64) -> (impl RegionMap, Range<u64>) {
     serial::init();
-    vga::init();
+    // The magic is the gate on everything mb_info points to: without it that
+    // address is just whatever was left in a register.
+    // SAFETY: the magic is right.
+    let info = (magic == BOOTLOADER_MAGIC).then(|| unsafe { Info::from_address(mb_info) });
+    let info = info.flatten();
+    // Before anything that may have something to say.
+    let screen = info.as_ref().and_then(|(info, _)| info.framebuffer());
+    vga::start(screen.filter(|fb| entry::early_map(&fb.range())));
     gdt::init();
     // The PIC before the IDT: out of reset it raises vectors 8-15, which are
     // CPU exceptions. By the time a gate exists, every line is masked and moved.
     pic::remap();
     idt::init();
 
-    // The magic is the gate on everything mb_info points to: without it that
-    // address is just whatever was left in a register.
-    assert!(magic == BOOTLOADER_MAGIC, "not booted through Multiboot: magic {magic:#010x}");
-    // SAFETY: the magic is right.
-    unsafe { MemoryMap::from_info(mb_info) }.expect("the bootloader gave no usable memory map")
+    assert!(magic == BOOTLOADER_MAGIC, "not booted through Multiboot 2: magic {magic:#010x}");
+    let (info, bytes) = info.expect("the bootloader left nothing readable");
+    info.acpi().into_iter().for_each(acpi::init);
+    (info.memory_map().expect("the bootloader gave no memory map"), bytes)
 }
 
 /// What the CPU calls itself.

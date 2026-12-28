@@ -1,23 +1,31 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
 //
-// boot.s — Multiboot header, and the road from 32-bit protected mode to a
+// boot.s — Multiboot 2 header, and the road from 32-bit protected mode to a
 // 64-bit kernel running in the upper half of the address space.
 //
 // GRUB hands over in 32-bit protected mode with paging off. Everything in
 // .boot is linked where it is loaded, at 1 MiB, because it runs before the
 // addresses the rest of the kernel is linked at exist. The Multiboot header
-// comes first: it must sit within the first 8 KiB of the file.
+// comes first: it must sit within the first 32 KiB of the file.
 
 .set PRESENT_WRITE, 0x3
 .set HUGE_PAGE,     0x80            // in a page directory: 2 MiB, no table below
 .set NO_EXECUTE_HI, 0x80000000      // bit 63, seen from the upper dword
 
 .section .multiboot, "a"
-.balign 4
-.long 0x1BADB002                    // Multiboot 1 magic
-.long 0x3                           // align modules, give me the memory map
-.long -(0x1BADB002 + 0x3)           // the three must add up to 0
+.balign 8
+multiboot_header:
+.set HEADER_SIZE, multiboot_header_end - multiboot_header
+.long 0xE85250D6                    // Multiboot 2 magic
+.long 0                             // 32-bit protected mode
+.long HEADER_SIZE
+.long -(0xE85250D6 + HEADER_SIZE)   // the four must add up to 0
+// No word about the screen: with a BIOS GRUB then leaves the text one, and with UEFI,
+// which has no such thing, the pixels grub.cfg asks for.
+.short 0, 0                         // no more tags
+.long 8
+multiboot_header_end:
 
 .section .boot, "ax"
 .code32
@@ -65,8 +73,9 @@ _start:
 
     mov eax, offset boot_pml4
     mov cr3, eax
-    mov eax, cr4
-    or eax, 1 << 5                  // PAE: 64-bit table entries
+    // PAE: 64-bit table entries. And nothing else: with the five levels of tables
+    // that a firmware may have left on, ours would mean something else.
+    mov eax, 1 << 5
     mov cr4, eax
     mov ecx, 0xC0000080             // EFER
     rdmsr
