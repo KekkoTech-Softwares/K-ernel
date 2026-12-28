@@ -66,6 +66,7 @@ $(KERNEL): $(USER) $(SOURCES) $(LINKER) Makefile $(ARCH_DIR)/config.mk
 	@$(CHECK)
 
 image: $(IMAGE)
+	@echo "Ready: $(IMAGE)"
 
 # Normal run: no graphical window (the container has no display), so the
 # serial output lands straight in this terminal.
