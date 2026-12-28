@@ -26,14 +26,15 @@ ARM or RISC-V later does not mean rewriting everything.
 The kernel boots, prints to the screen through the VGA text buffer and logs to
 the serial port. It installs its own GDT and IDT, turns an unhandled CPU
 exception into a register dump and a halt instead of a silent reset, and keeps
-time on the 8254 at 100 Hz. Every boot runs a self-test suite that asks the
-hardware what it actually loaded.
+time on the 8254 at 100 Hz. It reads the memory map GRUB provides and hands out
+physical memory one 4 KiB frame, or one contiguous run, at a time. Every boot
+runs a self-test suite that asks the hardware what it actually loaded.
 
 - [x] **Phase 0** — development environment (cross-compiled toolchain)
 - [x] **Phase 1** — boot via GRUB/Multiboot, VGA and serial output
 - [x] **Phase 2** — GDT and TSS (segmentation)
 - [ ] **Phase 3** — IDT, exceptions and hardware interrupts (timer done, keyboard next)
-- [ ] **Phase 4** — memory management (PMM, paging, heap)
+- [ ] **Phase 4** — memory management (PMM done, then paging and heap)
 - [ ] **Phase 5** — multitasking
 - [ ] **Phase 6** — drivers and filesystem
 
@@ -47,7 +48,7 @@ To avoid installing it by hand, the project ships a Docker image with
 everything needed. The only requirement on the host machine is therefore
 **Docker**.
 
-The image includes: `i686-elf-gcc` 13.2.0, GNU binutils 2.42, NASM, GNU Make,
+The image includes: `i686-elf-gcc` 13.2.0, `rustc` 1.101.0, GNU binutils 2.42, NASM, GNU Make,
 GDB, QEMU and GRUB with `xorriso` for building bootable ISOs.
 
 > **Note for Apple Silicon (and other ARM machines)**
@@ -130,6 +131,10 @@ kernel/kprintf.c     Formatted output, log levels, output channels
 kernel/string.c      Freestanding string/memory helpers
 kernel/panic.c       kpanic: the last words of a kernel that cannot go on
 kernel/ktest.c       Boot-time self-test suite
+kernel/lib.rs        Root of the Rust crate: panic handler, bridge to the C side
+kernel/multiboot.rs  Memory map parser: untrusted input, every length checked
+kernel/mm/pmm.rs     Physical memory manager: a bitmap, one bit per 4 KiB frame
+kernel/mm/pmm_test.rs Self tests for the allocator and for malformed maps
 include/             Generic public headers (arch.h, kprintf.h, string.h, vga.h, ...)
 grub.cfg             GRUB menu entry to boot the kernel
 Makefile             Build, ISO generation and QEMU launch
@@ -142,6 +147,12 @@ code cannot include `io.h` (or any other machine header) by accident. This is
 the seam that keeps future ports (x86-64, ARM, RISC-V) tractable.
 
 ### Why these choices
+
+**C and Rust side by side.** The machine-specific code stays in C and assembly,
+where it talks to registers and tables. Rust is for the parts where a mistake
+becomes a memory bug: parsing data the kernel did not write, and deciding who
+owns which memory. It is `no_std`, has no external crates, and links into the
+same binary; `include/pmm.h` is what the C side sees of it.
 
 **GRUB instead of a custom bootloader.** Writing a bootloader is a project of
 its own, full of legacy detail (real mode, BIOS, the A20 gate) that would eat
@@ -199,14 +210,16 @@ aggiungere in futuro x86-64, ARM o RISC-V non significhi riscrivere tutto.
 Il kernel si avvia, scrive sullo schermo tramite il VGA text buffer e registra
 i log sulla porta seriale. Installa la propria GDT e la propria IDT, trasforma
 un'eccezione non gestita in un dump dei registri e un arresto invece di un
-reset silenzioso, e tiene il tempo sull'8254 a 100 Hz. A ogni avvio gira una
-suite di self test che chiede all'hardware cosa ha caricato davvero.
+reset silenzioso, e tiene il tempo sull'8254 a 100 Hz. Legge la memory map
+fornita da GRUB e assegna la memoria fisica a frame da 4 KiB, singoli o
+contigui. A ogni avvio gira una suite di self test che chiede all'hardware cosa
+ha caricato davvero.
 
 - [x] **Fase 0** — ambiente di sviluppo (toolchain cross-compilata)
 - [x] **Fase 1** — boot via GRUB/Multiboot, output VGA e seriale
 - [x] **Fase 2** — GDT e TSS (segmentazione)
 - [ ] **Fase 3** — IDT, eccezioni e interrupt hardware (timer fatto, poi la tastiera)
-- [ ] **Fase 4** — gestione della memoria (PMM, paging, heap)
+- [ ] **Fase 4** — gestione della memoria (PMM fatto, poi paging e heap)
 - [ ] **Fase 5** — multitasking
 - [ ] **Fase 6** — driver e filesystem
 
@@ -221,7 +234,7 @@ Per evitare di doverla installare a mano, il progetto include un'immagine
 Docker che contiene tutto il necessario. L'unico requisito sulla macchina host
 è quindi **Docker**.
 
-L'immagine include: `i686-elf-gcc` 13.2.0, GNU binutils 2.42, NASM, GNU Make,
+L'immagine include: `i686-elf-gcc` 13.2.0, `rustc` 1.101.0, GNU binutils 2.42, NASM, GNU Make,
 GDB, QEMU e GRUB con `xorriso` per generare le ISO avviabili.
 
 > **Nota per Apple Silicon (e altre macchine ARM)**
@@ -306,6 +319,10 @@ kernel/kprintf.c     Output formattato, livelli di log, canali di output
 kernel/string.c      Helper freestanding per stringhe/memoria
 kernel/panic.c       kpanic: le ultime parole di un kernel che non può continuare
 kernel/ktest.c       Suite di self test al boot
+kernel/lib.rs        Radice del crate Rust: panic handler, ponte verso il C
+kernel/multiboot.rs  Parser della memory map: input non fidato, ogni lunghezza verificata
+kernel/mm/pmm.rs     Gestore della memoria fisica: una bitmap, un bit per frame da 4 KiB
+kernel/mm/pmm_test.rs Self test dell'allocatore e delle mappe malformate
 include/             Header pubblici generici (arch.h, kprintf.h, string.h, vga.h, ...)
 grub.cfg             Voce di menu di GRUB per avviare il kernel
 Makefile             Build, generazione della ISO e avvio di QEMU
@@ -319,6 +336,12 @@ specifico dell'x86. La build concede il percorso di include `arch/x86`
 gestibili i port futuri (x86-64, ARM, RISC-V).
 
 ### Perché queste scelte
+
+**C e Rust fianco a fianco.** Il codice specifico della macchina resta in C e
+assembly, dove parla con registri e tabelle. Rust serve dove un errore diventa
+un bug di memoria: interpretare dati che il kernel non ha scritto, e decidere
+di chi è quale memoria. È `no_std`, non ha crate esterni e finisce nello stesso
+binario; `include/pmm.h` è ciò che ne vede il lato C.
 
 **GRUB invece di un bootloader custom.** Scrivere un bootloader è un progetto a
 sé, pieno di dettagli legacy (real mode, BIOS, gate A20) che ruberebbero

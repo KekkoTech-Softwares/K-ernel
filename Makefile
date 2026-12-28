@@ -9,11 +9,16 @@
 TARGET  := i686-elf
 CC      := $(TARGET)-gcc
 AS      := nasm
+RUSTC   := rustc
 
 # The architecture we build for. Selects arch/$(ARCH): its sources, its
 # private headers and its linker script. Portability (x86-64/ARM/RISC-V)
 # starts here — the rest of the build is architecture-agnostic.
 ARCH    := x86
+
+# Why a -linux- target for a kernel: see docker/Dockerfile. Nothing of Linux is
+# linked in, only the libcore compiled for it.
+RUST_TARGET := i586-unknown-linux-gnu
 
 BUILD   := build
 ISODIR  := $(BUILD)/isodir
@@ -37,7 +42,16 @@ CFLAGS  := -std=gnu99 -ffreestanding -O2 -Wall -Wextra -Iinclude \
            -fno-stack-protector -fno-builtin
 ASFLAGS := -f elf32
 # -lgcc: compiler support routines, such as 64-bit division.
-LDFLAGS := -T $(LINKER) -ffreestanding -O2 -nostdlib
+# --gc-sections: libcore comes in whole, and almost none of it is used.
+# noexecstack: an ELF note for user space; without it ld warns that the NASM
+# objects do not carry one.
+LDFLAGS := -T $(LINKER) -ffreestanding -O2 -nostdlib -Wl,--gc-sections \
+           -Wl,-z,noexecstack
+# overflow-checks: off by default in an optimized build. Here an arithmetic
+# overflow on an address has to stop the machine, not wrap around.
+RUSTFLAGS := --edition 2024 --crate-type staticlib --crate-name kernel_rs \
+             --target $(RUST_TARGET) -O -D warnings -C panic=abort \
+             -C relocation-model=static -C overflow-checks=on
 
 C_SOURCES   := $(wildcard $(KERNEL_DIR)/*.c) $(wildcard $(ARCH_DIR)/*.c)
 ASM_SOURCES := $(wildcard $(ARCH_DIR)/*.s)
@@ -45,6 +59,8 @@ ASM_SOURCES := $(wildcard $(ARCH_DIR)/*.s)
 # so sources from different directories never collide.
 OBJS        := $(patsubst %.c,$(BUILD)/%.o,$(C_SOURCES)) \
                $(patsubst %.s,$(BUILD)/%.o,$(ASM_SOURCES))
+RUST_SOURCES := $(shell find $(KERNEL_DIR) -name '*.rs')
+RUST_LIB    := $(BUILD)/libkernel_rs.a
 DEPS        := $(OBJS:.o=.d)
 
 # Architecture-private include path: granted only to arch objects, so the
@@ -63,8 +79,14 @@ $(BUILD)/%.o: %.s
 	@mkdir -p $(dir $@)
 	$(AS) $(ASFLAGS) $< -o $@
 
-$(KERNEL): $(OBJS) $(LINKER)
-	$(CC) $(LDFLAGS) -o $@ $(OBJS) -lgcc
+# One crate, one rustc call: lib.rs pulls in the other files by itself, so any
+# of them changing rebuilds the whole library.
+$(RUST_LIB): $(RUST_SOURCES)
+	@mkdir -p $(dir $@)
+	$(RUSTC) $(RUSTFLAGS) -o $@ $(KERNEL_DIR)/lib.rs
+
+$(KERNEL): $(OBJS) $(RUST_LIB) $(LINKER)
+	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(RUST_LIB) -lgcc
 	@grub-file --is-x86-multiboot $@ \
 		&& echo "OK: valid Multiboot header" \
 		|| (echo "ERROR: missing Multiboot header" && false)

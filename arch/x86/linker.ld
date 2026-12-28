@@ -22,18 +22,19 @@ SECTIONS
     /* .multiboot comes first: the header must sit within the first 8 KiB. */
     .text BLOCK(4K) : ALIGN(4K)
     {
-        *(.multiboot)
-        *(.text)
+        KEEP(*(.multiboot)) /* nothing refers to it: --gc-sections would drop it */
+        *(.text .text.*)
     }
 
     .rodata BLOCK(4K) : ALIGN(4K)
     {
-        *(.rodata)
+        *(.rodata .rodata.*)
     }
 
     .data BLOCK(4K) : ALIGN(4K)
     {
-        *(.data)
+        *(.data .data.*)
+        *(.got .got.*)      /* the prebuilt libcore is position-independent */
     }
 
     /* .bss takes no space in the ELF file: it is memory zeroed at runtime,
@@ -41,8 +42,18 @@ SECTIONS
     .bss BLOCK(4K) : ALIGN(4K)
     {
         *(COMMON)
-        *(.bss)
+        *(.bss .bss.*)
     }
 
     kernel_end = .;
+
+    /* Unwind tables from libcore: useless, a panic here stops the machine.
+     * --gc-sections already drops them; this is the safety net, because a
+     * section not listed above can be placed after kernel_end, in RAM the
+     * physical memory manager believes to be free. */
+    /DISCARD/ :
+    {
+        *(.eh_frame .eh_frame_hdr .gcc_except_table .gcc_except_table.*)
+        *(.note .note.*)
+    }
 }

@@ -14,6 +14,8 @@
 #include "arch.h"
 #include "kprintf.h"
 #include "ktest.h"
+#include "panic.h"
+#include "pmm.h"
 #include "string.h"
 #include "serial.h"
 #include "version.h"
@@ -32,7 +34,6 @@
 
 void kernel_main(uint32_t magic, uint32_t *mb_info)
 {
-    (void)mb_info; /* I'll need this memory map during phase 4 (PMM) */
     serial_init();
     vga_init();
     arch_init();
@@ -43,6 +44,14 @@ void kernel_main(uint32_t magic, uint32_t *mb_info)
      * check how the timer was set up without any suite having to survive a
      * tick arriving in the middle of it. */
     arch_timer_init(TIMER_HZ);
+
+    /* The magic is the gate on everything mb_info points to: without it the
+     * kernel was not loaded by a Multiboot bootloader and that pointer is just
+     * whatever was left in a register. No memory map means no memory. */
+    if (magic != MULTIBOOT_BOOTLOADER_MAGIC)
+        kpanic("not booted through Multiboot: magic 0x%08X", magic);
+    pmm_init(mb_info);
+    ktest_register("pmm", test_pmm);
 
     kinfo("K-ernel is starting...\n");
 
@@ -66,18 +75,12 @@ void kernel_main(uint32_t magic, uint32_t *mb_info)
     kprintf("Booted through GRUB/Multiboot.\n\n");
 
     kprintf("Multiboot magic: 0x%08X", magic);
-
-    if (magic == MULTIBOOT_BOOTLOADER_MAGIC) {
-        vga_set_color(VGA_LIGHT_GREEN, VGA_BLACK);
-        kprintf("  [OK]\n");
-    } else {
-        /* A mismatching magic means the kernel was not loaded by a Multiboot
-         * bootloader, so mb_info is not trustworthy and must not be used. */
-        vga_set_color(VGA_LIGHT_RED, VGA_BLACK);
-        kprintf("  [EXPECTED 0x2BADB002]\n");
-    }
-
+    vga_set_color(VGA_LIGHT_GREEN, VGA_BLACK);
+    kprintf("  [OK]\n");
     vga_set_color(VGA_LIGHT_GREY, VGA_BLACK);
+
+    kinfo("memory: %u KiB free\n",
+          (unsigned)(pmm_free_frames() * (PMM_FRAME_SIZE / 1024)));
 
     /* Interrupts on, at last. Everything that can take one is installed: the
      * gates, the controller, and the one handler that has an owner. */
