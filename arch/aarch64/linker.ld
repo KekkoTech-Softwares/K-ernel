@@ -49,6 +49,10 @@ SECTIONS
         . = ALIGN(4K);
     }
 
+    /* boot.s maps the image 2 MiB at a time. Whatever shares the last block with it
+     * would be reachable through two mappings, one cached and one not: nothing
+     * may. It costs less than 2 MiB. */
+    . = ALIGN(2M);
     kernel_end = .;
     image_size = kernel_end - kernel_start;
 
