@@ -42,6 +42,7 @@ pub enum Color {
     LightGrey = 7,
     LightCyan = 11,
     LightRed = 12,
+    Yellow = 14,
 }
 
 impl Color {
@@ -51,6 +52,7 @@ impl Color {
             Color::LightGrey => "\x1b[37m",
             Color::LightCyan => "\x1b[96m",
             Color::LightRed => "\x1b[91m",
+            Color::Yellow => "\x1b[93m",
         }
     }
 }

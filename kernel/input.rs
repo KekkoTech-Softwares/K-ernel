@@ -9,7 +9,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::console::kprint;
+use crate::console::{self, Color, kprint, krow};
 use crate::ktest::kcheck;
 use crate::lock::Lock;
 use crate::{TIMER_HZ, arch, task};
@@ -170,6 +170,18 @@ pub fn wait() -> char {
     }
 }
 
+const QUESTION: &str = "
+  ┌──────────────────────────────────────────────────────────┐
+  │                                                          │
+  │      PRESS THE  [ - ]  KEY  to set up your keyboard      │
+  │                                                          │
+  │   The one near the letters, not on the keypad.           │
+  │   You have 5 seconds. Enter, or nothing: US layout.      │
+  │                                                          │
+  └──────────────────────────────────────────────────────────┘
+
+";
+
 /// Keyboards do not say what is printed on their keys: they send positions, the
 /// same for all. So one key is asked for, that sits in a different place on each.
 /// Not for long: a server may have nobody in front of it.
@@ -177,7 +189,10 @@ pub fn choose_keymap() {
     if arch::keymap().is_none() {
         return;
     }
-    kprint!("  {:<12}press the - key, not the keypad's (5 s, Enter for us): ", "keyboard");
+    // Not in the log: the answer is enough there.
+    let before = console::set_channels(console::DEVICES);
+    console::colored(Color::Yellow, format_args!("{QUESTION}"));
+    console::set_channels(before);
     arch::guess_keymap(); // whatever was typed before the question
     forget();
     let end = arch::timer_ticks() + 5 * TIMER_HZ as u64;
@@ -194,7 +209,7 @@ pub fn choose_keymap() {
     }
     forget(); // the answer is not a command
     arch::set_keymap(chosen);
-    kprint!("{}\n", arch::KEYMAPS[chosen]);
+    krow!("keyboard", "{}", arch::KEYMAPS[chosen]);
 }
 
 /// Characters past ASCII that can be typed: the ones a PC screen can show.
