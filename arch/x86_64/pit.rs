@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
 //
-// pit.rs — the 8254 timer, channel 0: the heartbeat of the kernel. The contract
-// of the two arch_timer_* functions is in include/arch.h.
+// pit.rs — the 8254 timer, channel 0: the heartbeat of the kernel.
 
-use core::ffi::c_void;
-use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use super::idt::arch_irq_register;
+use super::idt::irq_register;
 use super::io::outb_wait;
-use crate::kprint;
+use crate::console::kerr;
 
 pub const IRQ: usize = 0;
 /// 14.31818 MHz, the NTSC crystal of the first IBM PC, divided by 12.
@@ -29,7 +26,7 @@ const CHANNEL_0_MODE_3: u8 = 0x36;
 static TICKS: AtomicU64 = AtomicU64::new(0);
 
 /// Runs with interrupts off: short, and it never prints.
-extern "C" fn tick(_ctx: *mut c_void) {
+fn tick() {
     TICKS.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -39,20 +36,22 @@ pub fn divisor(hz: u32) -> u16 {
     (BASE_HZ / hz).min(0xFFFF) as u16
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arch_timer_init(hz: u32) {
+/// Starts ticking, once, at boot. Any rate in [MIN_HZ, MAX_HZ] can be asked for;
+/// what comes is the closest one that is **not slower**, so a timeout can expire
+/// a little early but never late.
+pub fn init(hz: u32) {
     static ARMED: AtomicBool = AtomicBool::new(false);
     assert!(
         !ARMED.swap(true, Ordering::Relaxed),
-        "arch_timer_init: already running, {hz} Hz asked for a second time"
+        "timer: already running, {hz} Hz asked for a second time"
     );
     assert!(
         (MIN_HZ..=MAX_HZ).contains(&hz),
-        "arch_timer_init: {hz} Hz is outside [{MIN_HZ}, {MAX_HZ}]"
+        "timer: {hz} Hz is outside [{MIN_HZ}, {MAX_HZ}]"
     );
     let divisor = divisor(hz);
     if hz < HARDWARE_MIN_HZ {
-        kprint!("pit: {hz} Hz is slower than the 8254 can tick, using divisor {divisor}\n");
+        kerr!("pit: {hz} Hz is slower than the 8254 can tick, using divisor {divisor}\n");
     }
 
     let [low, high] = divisor.to_le_bytes();
@@ -62,10 +61,10 @@ extern "C" fn arch_timer_init(hz: u32) {
         outb_wait(CHANNEL_0, low);
         outb_wait(CHANNEL_0, high);
     }
-    arch_irq_register(IRQ as u32, Some(tick), null_mut()); // opens the line too
+    irq_register(IRQ, tick); // opens the line too
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn arch_timer_ticks() -> u64 {
+/// Ticks since init().
+pub fn ticks() -> u64 {
     TICKS.load(Ordering::Relaxed)
 }

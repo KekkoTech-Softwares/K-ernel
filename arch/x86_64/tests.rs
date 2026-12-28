@@ -14,7 +14,7 @@ use core::sync::atomic::Ordering::Relaxed;
 use super::gdt::{self, Tss};
 use super::idt::{self, Gate};
 use super::{DIRECT_MAP, pic, pit};
-use crate::kcheck;
+use crate::ktest::kcheck;
 
 macro_rules! read_register {
     ($name:literal) => {{
@@ -25,7 +25,7 @@ macro_rules! read_register {
     }};
 }
 
-pub extern "C" fn cpu() {
+pub fn cpu() {
     let (low, _high): (u32, u32);
     // SAFETY: 0xC0000080 is EFER, which exists on every 64-bit CPU.
     unsafe { asm!("rdmsr", in("ecx") 0xC000_0080u32, out("eax") low, out("edx") _high) }
@@ -42,7 +42,7 @@ pub extern "C" fn cpu() {
     kcheck!(entry(511) & 1 == 1 && entry(511) >> 63 == 0);
 }
 
-pub extern "C" fn gdt() {
+pub fn gdt() {
     kcheck!(read_register!("cs") as u16 == gdt::KERNEL_CODE);
     kcheck!(read_register!("ds") as u16 == gdt::KERNEL_DATA);
     kcheck!(read_register!("ss") as u16 == gdt::KERNEL_DATA);
@@ -84,7 +84,7 @@ pub extern "C" fn gdt() {
     kcheck!(iomap == 104);
 }
 
-pub extern "C" fn pic() {
+pub fn pic() {
     const FREE_MASTER: usize = 5;
     const FREE_SLAVE: usize = 11;
     let saved = pic::masks();
@@ -111,7 +111,7 @@ pub extern "C" fn pic() {
     kcheck!(pic::masks() == saved);
 }
 
-pub extern "C" fn idt() {
+pub fn idt() {
     let table = idt::current();
     let (limit, base) = (table.limit, table.base);
     let size = idt::GATES * size_of::<Gate>();
@@ -203,7 +203,7 @@ pub extern "C" fn idt() {
     kcheck!(intact == (0..15).map(|i| (i + 1) << i).sum::<u64>());
 }
 
-pub extern "C" fn pit() {
+pub fn pit() {
     kcheck!(pit::divisor(100) == 11931); // 1193182 / 100, worked out by hand
     kcheck!(pit::divisor(pit::MAX_HZ) == 1193);
     kcheck!(pit::divisor(pit::MIN_HZ) == 0xFFFF);
@@ -212,7 +212,7 @@ pub extern "C" fn pit() {
     kcheck!(pit::divisor(pit::HARDWARE_MIN_HZ - 1) == 0xFFFF);
     kcheck!((pit::MIN_HZ..=pit::MAX_HZ).all(|hz| pit::divisor(hz) != 0));
 
-    kcheck!(pit::arch_timer_ticks() == 0); // interrupts are still off
-    // Open means arch_irq_register() ran: nothing else opens a line.
+    kcheck!(pit::ticks() == 0); // interrupts are still off
+    // Open means irq_register() ran: nothing else opens a line.
     kcheck!(pic::masks() & 1 << pit::IRQ == 0);
 }

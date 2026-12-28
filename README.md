@@ -1,7 +1,7 @@
 # K-ernel
 
-A 64-bit x86-64 kernel written from scratch, in C and Rust.
-Un kernel x86-64 a 64 bit scritto da zero, in C e Rust.
+A 64-bit x86-64 kernel written from scratch, in Rust.
+Un kernel x86-64 a 64 bit scritto da zero, in Rust.
 
 **[English](#english) · [Italiano](#italiano)**
 
@@ -54,10 +54,9 @@ The kernel needs an **x86-64 CPU with no-execute support**; on anything else it
 stops at boot with a message.
 
 To build it, the only requirement on the host machine is **Docker**: the project
-ships an image with the whole toolchain, namely Debian's GCC for x86-64
-(`x86_64-linux-gnu-gcc`), `rustc` 1.101.0 (target `x86_64-unknown-none`), GNU
-binutils, GNU Make, GDB, QEMU and GRUB with `xorriso` for building bootable
-ISOs.
+ships an image with the whole toolchain, namely `rustc` 1.101.0 (target
+`x86_64-unknown-none`) with its own linker, GNU binutils, GNU Make, GDB, QEMU and
+GRUB with `xorriso` for building bootable ISOs.
 
 > **Note for Apple Silicon (and other ARM machines)**
 > The image is pinned to `linux/amd64` because `grub-pc-bin`, which holds the
@@ -125,16 +124,15 @@ arch/x86_64/idt.rs    IDT, entry stubs, dispatcher and register dump
 arch/x86_64/pic.rs    8259A pair: remapped off the exception vectors, masks, EOI
 arch/x86_64/pit.rs    8254 timer: 100 Hz on IRQ 0, 64-bit tick counter
 arch/x86_64/tests.rs  Self tests that read the machine state back from the CPU
-kernel/kernel.c       kernel_main: the generic entry point
-kernel/kprintf.c      Formatted output, log levels, output channels
-kernel/string.c       Freestanding string/memory helpers
-kernel/panic.c        kpanic: the last words of a kernel that cannot go on
-kernel/ktest.c        Boot-time self-test suite
-kernel/lib.rs         Root of the Rust crate: panic handler, bridge to the C side
+kernel/main.rs        Root of the crate and kernel_main, the generic entry point
+kernel/console.rs     Formatted output, colours, output channels
+kernel/panic.rs       The last words of a kernel that cannot go on
+kernel/ktest.rs       Boot-time self-test runner
+kernel/version.rs     Name and version
 kernel/multiboot.rs   Memory map parser: untrusted input, every length checked
 kernel/mm/pmm.rs      Physical memory manager: a bitmap, one bit per 4 KiB frame
 kernel/mm/pmm_test.rs Self tests for the allocator and for malformed maps
-include/              Generic public headers (arch.h, kprintf.h, pmm.h, types.h, ...)
+easter-egg/           The first C files of the kernel, as they were written
 grub.cfg              GRUB menu entry to boot the kernel
 Makefile              Build, ISO generation and QEMU launch
 docker/               Toolchain image
@@ -142,17 +140,17 @@ docker/               Toolchain image
 
 `kernel/` is machine-independent; `arch/x86_64/` is everything specific to the
 machine. The submodules of the machine layer are private Rust modules, so the
-rest of the crate cannot reach a port or a descriptor by mistake, and C code
-sees only `include/`. This is the seam that keeps future ports (ARM, RISC-V)
-tractable.
+rest of the crate cannot reach a port or a descriptor by mistake. This is the
+seam that keeps future ports (ARM, RISC-V) tractable.
 
 ### Why these choices
 
-**C and Rust side by side.** The generic core (`kernel_main`, formatted output,
-strings, panic, the test runner) is C. All new code is Rust, the machine layer
-included: `unsafe` stays at the edges, where it touches registers, raw pointers
-and C, and overflow checks stay on in optimised builds. It is `no_std`, has no
-external crates, and links into the same binary.
+**Rust, all of it.** A kernel spends its time on raw memory, where a mistake is
+silent until it is a security hole. `unsafe` stays at the edges, where it touches
+registers, ports and raw pointers, and each use says why it is sound; everything
+else is checked by the compiler, and overflow checks stay on in optimised builds.
+The kernel is `no_std` and has no external crates. The C it started from is in
+`easter-egg/`.
 
 **GRUB instead of a custom bootloader.** Writing a bootloader is a project of
 its own, full of legacy detail (real mode, BIOS, the A20 gate) that would eat
@@ -239,10 +237,9 @@ Il kernel richiede una **CPU x86-64 con supporto no-execute**; su qualunque
 altra il boot si ferma con un messaggio.
 
 Per compilarlo, l'unico requisito sulla macchina host è **Docker**: il progetto
-include un'immagine con tutta la toolchain, cioè il GCC di Debian per x86-64
-(`x86_64-linux-gnu-gcc`), `rustc` 1.101.0 (target `x86_64-unknown-none`), GNU
-binutils, GNU Make, GDB, QEMU e GRUB con `xorriso` per generare le ISO
-avviabili.
+include un'immagine con tutta la toolchain, cioè `rustc` 1.101.0 (target
+`x86_64-unknown-none`) con il suo linker, GNU binutils, GNU Make, GDB, QEMU e
+GRUB con `xorriso` per generare le ISO avviabili.
 
 > **Nota per Apple Silicon (e altre macchine ARM)**
 > L'immagine è forzata a `linux/amd64` perché `grub-pc-bin`, che contiene le
@@ -311,16 +308,15 @@ arch/x86_64/idt.rs    IDT, stub di ingresso, dispatcher e dump dei registri
 arch/x86_64/pic.rs    Coppia 8259A: rimappata fuori dai vettori delle eccezioni, maschere, EOI
 arch/x86_64/pit.rs    Timer 8254: 100 Hz su IRQ 0, contatore di tick a 64 bit
 arch/x86_64/tests.rs  Self test che rileggono dalla CPU lo stato della macchina
-kernel/kernel.c       kernel_main: il punto d'ingresso generico
-kernel/kprintf.c      Output formattato, livelli di log, canali di output
-kernel/string.c       Helper freestanding per stringhe/memoria
-kernel/panic.c        kpanic: le ultime parole di un kernel che non può continuare
-kernel/ktest.c        Suite di self test al boot
-kernel/lib.rs         Radice del crate Rust: panic handler, ponte verso il C
+kernel/main.rs        Radice del crate e kernel_main, il punto d'ingresso generico
+kernel/console.rs     Output formattato, colori, canali di output
+kernel/panic.rs       Le ultime parole di un kernel che non può continuare
+kernel/ktest.rs       Esecuzione dei self test al boot
+kernel/version.rs     Nome e versione
 kernel/multiboot.rs   Parser della memory map: input non fidato, ogni lunghezza verificata
 kernel/mm/pmm.rs      Gestore della memoria fisica: una bitmap, un bit per frame da 4 KiB
 kernel/mm/pmm_test.rs Self test dell'allocatore e delle mappe malformate
-include/              Header pubblici generici (arch.h, kprintf.h, pmm.h, types.h, ...)
+easter-egg/           I primi file C del kernel, così come furono scritti
 grub.cfg              Voce di menu di GRUB per avviare il kernel
 Makefile              Build, generazione della ISO e avvio di QEMU
 docker/               Immagine con la toolchain
@@ -329,17 +325,17 @@ docker/               Immagine con la toolchain
 `kernel/` è indipendente dalla macchina; `arch/x86_64/` è tutto ciò che è
 specifico della macchina. I sottomoduli del livello macchina sono moduli Rust
 privati, quindi il resto del crate non può raggiungere una porta o un
-descrittore per sbaglio, e il codice C vede solo `include/`. È questa la
-cucitura che tiene gestibili i port futuri (ARM, RISC-V).
+descrittore per sbaglio. È questa la cucitura che tiene gestibili i port futuri
+(ARM, RISC-V).
 
 ### Perché queste scelte
 
-**C e Rust fianco a fianco.** Il nucleo generico (`kernel_main`, output
-formattato, stringhe, panic, esecuzione dei test) è in C. Tutto il codice nuovo
-è in Rust, livello macchina compreso: `unsafe` resta ai bordi, dove tocca
-registri, puntatori grezzi e C, e i controlli di overflow restano attivi anche
-nelle build ottimizzate. È `no_std`, non ha crate esterni e finisce nello
-stesso binario.
+**Rust, tutto quanto.** Un kernel lavora di continuo sulla memoria grezza, dove
+un errore resta silenzioso finché non diventa una falla. `unsafe` resta ai bordi,
+dove si toccano registri, porte e puntatori grezzi, e ogni uso dice perché è
+corretto; il resto lo controlla il compilatore, e i controlli di overflow restano
+attivi anche nelle build ottimizzate. Il kernel è `no_std` e non ha crate
+esterni. Il C da cui è partito è in `easter-egg/`.
 
 **GRUB invece di un bootloader custom.** Scrivere un bootloader è un progetto a
 sé, pieno di dettagli legacy (real mode, BIOS, gate A20) che ruberebbero

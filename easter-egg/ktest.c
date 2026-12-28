@@ -19,7 +19,7 @@ static int suite_failed;
 
 //One check. KCHECK (in ktest.h) is the macro that calls it with file and line
 //of the check itself, so this works just as well for a suite written in
-//arch/ as for the ones below.
+//arch/x86/ as for the ones below.
 void ktest_check(int ok, const char * file, int line, const char * expr) {
     checks++;
     suite_checks++;
@@ -70,7 +70,7 @@ static void test_kprintf(void) {
     KCHECK(strcmp(b, "[ciao][K]%") == 0);
 
     ksnprintf(b, sizeof b, "%p", (void *)0xB8000);
-    KCHECK(strcmp(b, sizeof(void *) == 8 ? "0x00000000000B8000" : "0x000B8000") == 0);
+    KCHECK(strcmp(b, "0x000B8000") == 0);
 
     ksnprintf(b, sizeof b, "[%5d][%05d]", -42, -42);
     KCHECK(strcmp(b, "[  -42][-0042]") == 0);
@@ -144,7 +144,7 @@ static const struct ktest_suite suites[] = {
 
 //suites[] above is static const — closed inside this file. The ones coming
 //from elsewhere go in a second, writable table: it is the smallest change
-//that lets arch/ have its own tests, and the generic ones stay read-only.
+//that lets arch/x86/ have its own tests, and the generic ones stay read-only.
 #define KTEST_MAX_EXTRA 16
 
 static struct ktest_suite extra[KTEST_MAX_EXTRA];

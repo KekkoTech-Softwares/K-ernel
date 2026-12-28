@@ -25,7 +25,7 @@
 _start:
     cld
     mov esp, offset early_stack_top
-    mov edi, eax                    // first C argument: the magic
+    mov edi, eax                    // first argument: the magic
     mov esi, ebx                    // second: Multiboot info, a physical address
 
     // Long mode (bit 29) and no-execute (bit 20). Both or nothing: a kernel

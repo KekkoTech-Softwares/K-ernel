@@ -3,9 +3,9 @@
 //
 // mod.rs — x86-64: what the rest of the kernel may ask of this machine.
 //
-// The C side sees include/arch.h, implemented here and in idt.rs and pit.rs.
-// The Rust side sees the `pub` items of this file. Every submodule is private:
-// generic code cannot reach a port or a descriptor even by mistake.
+// The `pub` items of this file are the whole interface: a second architecture
+// provides the same ones. Every submodule is private, so generic code cannot
+// reach a port or a descriptor even by mistake.
 
 use core::arch::{asm, global_asm};
 
@@ -18,7 +18,21 @@ mod serial;
 mod tests;
 mod vga;
 
+use crate::ktest::Suite;
+
+pub use pit::{init as timer_init, ticks as timer_ticks};
+pub use serial::put as serial_put;
+pub use vga::{put as screen_put, set_color as screen_color};
+
 global_asm!(include_str!("boot.s"));
+
+pub const TESTS: &[Suite] = &[
+    ("cpu", tests::cpu),
+    ("gdt", tests::gdt),
+    ("pic", tests::pic),
+    ("idt", tests::idt),
+    ("pit", tests::pit),
+];
 
 /// Where the kernel image is linked. Same value as in linker.ld.
 const KERNEL_BASE: u64 = 0xFFFF_FFFF_8000_0000;
@@ -46,44 +60,31 @@ pub fn phys_to_virt(phys: u64, len: u64) -> Option<*mut u8> {
     (phys.checked_add(len)? <= DIRECT_MAP_SIZE).then_some((DIRECT_MAP + phys) as *mut u8)
 }
 
-unsafe extern "C" {
-    fn ktest_register(name: *const core::ffi::c_char, suite: extern "C" fn());
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn arch_init() {
+/// Once, first thing. The console works from here on.
+pub fn init() {
+    serial::init();
+    vga::init();
     gdt::init();
     // The PIC before the IDT: out of reset it raises vectors 8-15, which are
     // CPU exceptions. By the time a gate exists, every line is masked and moved.
     pic::remap();
     idt::init();
-
-    // SAFETY: NUL-terminated literals, and ktest copies only the pointer.
-    unsafe {
-        ktest_register(c"cpu".as_ptr(), tests::cpu);
-        ktest_register(c"gdt".as_ptr(), tests::gdt);
-        ktest_register(c"pic".as_ptr(), tests::pic);
-        ktest_register(c"idt".as_ptr(), tests::idt);
-        ktest_register(c"pit".as_ptr(), tests::pit);
-    }
 }
 
 // None of these three says nomem: that is what keeps the compiler from moving
 // a memory access across them.
-#[unsafe(no_mangle)]
-extern "C" fn arch_irq_enable() {
-    // SAFETY: arch_init() installed a gate for every line that can fire.
+pub fn irq_enable() {
+    // SAFETY: init() installed a gate for every line that can fire.
     unsafe { asm!("sti", options(nostack)) }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arch_irq_disable() {
+pub fn irq_disable() {
     // SAFETY: only makes the CPU deafer.
     unsafe { asm!("cli", options(nostack)) }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn arch_halt() {
-    // SAFETY: resumes at the next interrupt, or never: both are the contract.
+/// Stops the CPU until the next interrupt. With interrupts off, for good.
+pub fn halt() {
+    // SAFETY: touches nothing.
     unsafe { asm!("hlt", options(nostack)) }
 }

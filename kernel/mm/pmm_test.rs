@@ -6,9 +6,9 @@
 // Most of it runs on a private 64-frame allocator: exhaustion and bad frees
 // can be provoked there without touching the memory the kernel lives on.
 
-use super::pmm::{FRAME_SIZE, Pmm, pmm_alloc_contig, pmm_free_contig, pmm_free_frames};
+use super::pmm::{FRAME_SIZE, Pmm, alloc_contig, free_contig, free_frames};
 use crate::arch::kernel_image;
-use crate::kcheck;
+use crate::ktest::kcheck;
 use crate::multiboot::{MemoryMap, Region};
 
 /// Writes one map record into `out`, returns how many bytes it took.
@@ -90,26 +90,27 @@ fn test_bitmap() {
 /// The real allocator, on the real map.
 fn test_global() {
     let (start, end) = kernel_image();
-    let before = pmm_free_frames();
-    let one = pmm_alloc_contig(1, 1);
-    let run = pmm_alloc_contig(16, 16);
+    let before = free_frames();
+    let (Some(one), Some(run)) = (alloc_contig(1, 1), alloc_contig(16, 16)) else {
+        kcheck!(before < 17); // out of memory with memory left
+        return;
+    };
 
-    kcheck!(one != 0 && one.is_multiple_of(FRAME_SIZE));
+    kcheck!(one.is_multiple_of(FRAME_SIZE));
     kcheck!(one + FRAME_SIZE <= start || one >= end);
     kcheck!(run + 16 * FRAME_SIZE <= start || run >= end);
     // The literal and not the constant: the point is to notice if that changes.
     kcheck!(one >= 0x10_0000 && run >= 0x10_0000);
-    kcheck!(run != 0 && run.is_multiple_of(16 * FRAME_SIZE));
+    kcheck!(run.is_multiple_of(16 * FRAME_SIZE));
     kcheck!(one < run || one >= run + 16 * FRAME_SIZE);
-    kcheck!(pmm_free_frames() == before - 17);
+    kcheck!(free_frames() == before - 17);
 
-    pmm_free_contig(one, 1);
-    pmm_free_contig(run, 16);
-    kcheck!(pmm_free_frames() == before);
+    free_contig(one, 1);
+    free_contig(run, 16);
+    kcheck!(free_frames() == before);
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn test_pmm() {
+pub fn run() {
     test_map();
     test_bitmap();
     test_global();

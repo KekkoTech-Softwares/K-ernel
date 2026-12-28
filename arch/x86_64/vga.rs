@@ -3,10 +3,6 @@
 //
 // vga.rs — 80x25 text terminal: a grid of 2-byte cells at 0xB8000, character
 // in the low byte, colour in the high one.
-//
-// Called from C; the declarations are in include/vga.h.
-
-use core::ffi::c_char;
 
 use super::DIRECT_MAP;
 use super::io::outb;
@@ -102,8 +98,7 @@ impl Screen {
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn vga_init() {
+pub fn init() {
     let s = screen();
     *s = Screen { row: 0, column: 0, attr: 0x07 }; // light grey on black
     for at in 0..WIDTH * HEIGHT {
@@ -112,24 +107,13 @@ extern "C" fn vga_init() {
     s.update_cursor();
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn vga_putchar(c: c_char) {
+pub fn put(c: u8) {
     let s = screen();
-    s.put(c as u8);
+    s.put(c);
     s.update_cursor();
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn vga_set_color(fg: u32, bg: u32) {
-    screen().attr = (fg | bg << 4) as u8;
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn vga_get_color() -> u8 {
-    screen().attr
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn vga_set_attr(attr: u8) {
-    screen().attr = attr;
+/// Text colour, 0 to 15, on black.
+pub fn set_color(color: u8) {
+    screen().attr = color & 0x0F;
 }

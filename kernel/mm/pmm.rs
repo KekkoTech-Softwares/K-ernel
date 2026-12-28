@@ -3,7 +3,8 @@
 //
 // pmm.rs — physical memory manager: a bitmap with one bit per 4 KiB frame.
 //
-// The C interface, with the contract of each function, is include/pmm.h.
+// Do not call it from an interrupt handler: a call that lands in the middle of
+// another one panics, rather than hand the same frame out twice.
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,9 +14,8 @@ use crate::{RacyCell, arch};
 pub const FRAME_SIZE: u64 = 4096;
 
 /// Below 1 MiB live the BIOS data, the video memory and the option ROMs, and
-/// the map calls some of it available. Never handing it out also makes 0 free
-/// to mean "no memory", and keeps a page there for the real-mode trampoline a
-/// second CPU will need.
+/// the map calls some of it available. Never handing it out also keeps a page
+/// there for the real-mode trampoline a second CPU will need.
 const LOW_MEMORY: u64 = 1024 * 1024;
 
 /// `W` words of 32 frames each. Both bitmaps start at zero, which means "not
@@ -189,11 +189,14 @@ fn with<R>(f: impl FnOnce(&mut Pmm<WORDS>) -> R) -> R {
     result
 }
 
+/// Reads the Multiboot memory map and takes ownership of the RAM it describes, up
+/// to 4 GiB. Once, at boot. A map that does not hold together panics: guessing
+/// which RAM exists is worse than not booting.
+///
 /// # Safety
-/// See `MemoryMap::from_info`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pmm_init(mb_info: u64) {
-    // SAFETY: forwarded to the caller, who checked the Multiboot magic.
+/// `mb_info` is what the bootloader left in ebx, and its magic was right.
+pub unsafe fn init(mb_info: u64) {
+    // SAFETY: forwarded to the caller.
     let map = unsafe { MemoryMap::from_info(mb_info) }
         .expect("pmm: the bootloader gave no usable memory map");
     with(|pmm| {
@@ -204,19 +207,21 @@ pub unsafe extern "C" fn pmm_init(mb_info: u64) {
     });
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn pmm_alloc_contig(count: usize, align: usize) -> u64 {
-    with(|pmm| pmm.alloc(count, align)).map_or(0, |frame| frame as u64 * FRAME_SIZE)
+/// The physical address of `count` consecutive frames, the first one aligned to
+/// `align` frames (a power of two). The content is whatever was there before:
+/// clear it before anyone less privileged can see it.
+pub fn alloc_contig(count: usize, align: usize) -> Option<u64> {
+    with(|pmm| pmm.alloc(count, align)).map(|frame| frame as u64 * FRAME_SIZE)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn pmm_free_contig(base: u64, count: usize) {
+/// Gives frames back. A double free, an unaligned address or a frame that was
+/// never the allocator's panics here, where the culprit is still on the stack.
+pub fn free_contig(base: u64, count: usize) {
     if let Err(why) = with(|pmm| pmm.release(base, count)) {
         panic!("pmm: free of {base:#x}: {why}");
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn pmm_free_frames() -> usize {
+pub fn free_frames() -> usize {
     with(|pmm| pmm.free_frames())
 }

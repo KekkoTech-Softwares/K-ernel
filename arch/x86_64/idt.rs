@@ -8,13 +8,13 @@
 // vector, and a zero where the CPU pushes no error code.
 
 use core::arch::{asm, global_asm};
-use core::ffi::c_void;
 use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::gdt::{self, TablePointer};
 use super::pic;
-use crate::{RacyCell, console_everywhere, kprint};
+use crate::RacyCell;
+use crate::console::{self, Color, kprint};
 
 pub const STUBS: usize = pic::VECTOR_BASE + pic::LINES;
 const EXCEPTIONS: usize = 32;
@@ -220,7 +220,9 @@ fn fatal(f: &Frame, cr2: u64) -> ! {
     }
     let name = NAMES[f.vector as usize];
 
-    console_everywhere();
+    // Whatever the output was set to: the self tests use the serial port alone.
+    console::set_channels(console::ALL);
+    console::set_color(Color::LightRed);
     kprint!("\n--- EXCEPTION {}: {name} ---\n", f.vector);
     kprint!("rax={:016x} rbx={:016x} rcx={:016x}\n", f.rax, f.rbx, f.rcx);
     kprint!("rdx={:016x} rsi={:016x} rdi={:016x}\n", f.rdx, f.rsi, f.rdi);
@@ -234,16 +236,10 @@ fn fatal(f: &Frame, cr2: u64) -> ! {
 
 // --- device interrupts ------------------------------------------------------
 
-type Handler = extern "C" fn(*mut c_void);
+/// Runs with interrupts off: it must be short, and wait for nothing.
+type Handler = fn();
 
-#[derive(Clone, Copy)]
-struct Line {
-    handler: Option<Handler>,
-    ctx: *mut c_void,
-}
-
-static LINES: RacyCell<[Line; pic::LINES]> =
-    RacyCell::new([Line { handler: None, ctx: core::ptr::null_mut() }; pic::LINES]);
+static LINES: RacyCell<[Option<Handler>; pic::LINES]> = RacyCell::new([None; pic::LINES]);
 
 /// Called by isr_common and by nothing else.
 #[unsafe(no_mangle)]
@@ -266,30 +262,20 @@ fn device(irq: usize) {
     // Lines 7 and 15 can be reported with nobody behind them: no device to
     // serve, and pic::eoi() knows how to answer.
     if !pic::is_spurious(irq) {
-        // SAFETY: arch_irq_register() writes a line only while it is masked.
+        // SAFETY: irq_register() writes a line only while it is masked.
         let line = unsafe { (*LINES.get())[irq] };
-        if let Some(handler) = line.handler {
-            handler(line.ctx);
+        if let Some(handler) = line {
+            handler();
         }
     }
     pic::eoi(irq);
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn arch_irq_register(irq: u32, handler: Option<Handler>, ctx: *mut c_void) {
-    let irq = irq as usize;
-    assert!(irq < pic::LINES, "arch_irq_register: irq {irq} does not exist");
-
-    // Closed first, reopened last: the handler never runs on half a line.
-    pic::mask(irq);
+/// Gives a line its handler and opens it.
+pub fn irq_register(irq: usize, handler: Handler) {
+    // Closed first, reopened last: the handler is in place before it can run.
+    pic::mask(irq); // panics if there is no such line
     // SAFETY: the line is masked, so device() is not reading this entry.
-    unsafe { (*LINES.get())[irq] = Line { handler, ctx } }
-    if handler.is_some() {
-        pic::unmask(irq);
-    }
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn arch_irq_eoi(irq: u32) {
-    pic::eoi(irq as usize);
+    unsafe { (*LINES.get())[irq] = Some(handler) }
+    pic::unmask(irq);
 }

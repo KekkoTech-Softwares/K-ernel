@@ -39,11 +39,11 @@ static enum klog_level klog_min = KLOG_DEBUG;
 /*PRINT-UINT: print an integer whithout sign in the indicated base (f.ex.: 10, 2, 16 ecc..)
 width is the minimum lenght. If the number is shorter it is filled on the left with the pad character. 
 width = 0 means "no filling"*/
-static void print_uint(unsigned long value, unsigned int base, int width, char pad, int upper) {
+static void print_uint(unsigned int value, unsigned int base, int width, char pad, int upper) {
     static const char digits_upper[] = "0123456789ABCDEF";
     static const char digits_lower[] = "0123456789abcdef";
     const char * digits = upper ? digits_upper : digits_lower;
-    char buf[65]; //this is the worst case->64 digits base 2 plus padding.
+    char buf[33]; //this is the worst case->32 digits base 2 plus padding.
     int len = 0;
 
     if(value == 0) {
@@ -233,7 +233,7 @@ void kvprintf(const char *fmt, va_list args) {
                 break;
             case 'p':
                 kputs("0x");
-                print_uint((unsigned long)va_arg(args, void *), 16, 2 * sizeof(void *), '0', 1);
+                print_uint((unsigned int)va_arg(args, void *), 16, 8, '0', 1);
                 break;
             case 'c':
                 kputchar((char)va_arg(args, int));

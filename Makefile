@@ -3,11 +3,9 @@
 #
 # Makefile — builds the kernel, creates the ISO and runs it under QEMU.
 #
-# Run this INSIDE the toolchain container (see docker/run.sh): the compilers and
+# Run this INSIDE the toolchain container (see docker/run.sh): rustc and
 # grub-mkrescue are not available on the host.
 
-# Named in full: plain gcc is whatever the machine running make uses.
-CC      := x86_64-linux-gnu-gcc
 RUSTC   := rustc
 QEMU    := qemu-system-x86_64
 
@@ -24,8 +22,8 @@ ISODIR  := $(BUILD)/isodir
 
 # Where sources live. "kernel/" is generic, architecture-independent code;
 # "arch/$(ARCH)/" is the machine-specific part (boot, VGA, serial, port I/O),
-# all of it in Rust and pulled in by kernel/lib.rs as a private module: that is
-# what keeps generic code away from the ports.
+# pulled in by kernel/main.rs as a module whose own submodules are private: that
+# is what keeps generic code away from the ports.
 KERNEL_DIR := kernel
 ARCH_DIR   := arch/$(ARCH)
 
@@ -34,54 +32,29 @@ LINKER  := $(ARCH_DIR)/linker.ld
 KERNEL  := $(BUILD)/kernel.bin
 ISO     := $(BUILD)/k-ernel.iso
 
-# -ffreestanding: no libc, no assumptions about an underlying OS.
-# -fno-stack-protector: the canary needs runtime support that does not exist.
-# -mno-red-zone: an interrupt pushes its frame right below rsp, over the 128
-#   bytes the ABI would otherwise let a function use without asking.
-# -mgeneral-regs-only: the kernel does not save the SSE registers, so it must
-#   not touch them.
-# -mcmodel=kernel: linked in the top 2 GiB, see linker.ld.
-CFLAGS  := -std=gnu99 -ffreestanding -O2 -Wall -Wextra -Iinclude \
-           -fno-stack-protector -fno-builtin -fno-pic -mno-red-zone \
-           -mgeneral-regs-only -mcmodel=kernel -fcf-protection=none \
-           -fno-asynchronous-unwind-tables
-# --gc-sections: libcore comes in whole, and almost none of it is used.
-# max-page-size: ld would align the file to 2 MiB, pushing the Multiboot header
-# past the 8 KiB where GRUB looks for it.
-LDFLAGS := -T $(LINKER) -nostdlib -static -no-pie -Wl,--gc-sections \
-           -Wl,--build-id=none -Wl,-z,noexecstack -Wl,-z,max-page-size=4096
 # overflow-checks: off by default in an optimized build. Here an arithmetic
-# overflow on an address has to stop the machine, not wrap around.
-RUSTFLAGS := --edition 2024 --crate-type staticlib --crate-name kernel_rs \
+#   overflow on an address has to stop the machine, not wrap around.
+# code-model=kernel: linked in the top 2 GiB, see linker.ld.
+# max-page-size: the default would align the file to 2 MiB, pushing the Multiboot
+#   header past the 8 KiB where GRUB looks for it.
+# The linker is the one that comes with rustc.
+RUSTFLAGS := --edition 2024 --crate-type bin --crate-name kernel \
              --target $(RUST_TARGET) -O -D warnings -C panic=abort \
              -C relocation-model=static -C code-model=kernel \
-             -C codegen-units=1 -C overflow-checks=on
+             -C codegen-units=1 -C overflow-checks=on \
+             -C link-arg=-T$(LINKER) -C link-arg=-zmax-page-size=4096
 
-C_SOURCES   := $(wildcard $(KERNEL_DIR)/*.c)
-# Object files mirror the source tree under build/ (e.g. build/kernel/string.o),
-# so sources from different directories never collide.
-OBJS        := $(patsubst %.c,$(BUILD)/%.o,$(C_SOURCES))
 # boot.s is among them: mod.rs includes it.
-RUST_SOURCES := $(shell find $(KERNEL_DIR) $(ARCH_DIR) -name '*.rs' -o -name '*.s')
-RUST_LIB    := $(BUILD)/libkernel_rs.a
-DEPS        := $(OBJS:.o=.d)
+SOURCES := $(shell find $(KERNEL_DIR) $(ARCH_DIR) -name '*.rs' -o -name '*.s')
 
 .PHONY: all iso run run-vga debug clean check
 
 all: $(KERNEL)
 
-$(BUILD)/%.o: %.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
-
-# One crate, one rustc call: lib.rs pulls in the other files by itself, so any
-# of them changing rebuilds the whole library.
-$(RUST_LIB): $(RUST_SOURCES)
-	@mkdir -p $(dir $@)
-	$(RUSTC) $(RUSTFLAGS) -o $@ $(KERNEL_DIR)/lib.rs
-
-$(KERNEL): $(OBJS) $(RUST_LIB) $(LINKER)
-	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(RUST_LIB)
+# One crate, one rustc call: main.rs pulls in the other files by itself.
+$(KERNEL): $(SOURCES) $(LINKER)
+	@mkdir -p $(BUILD)
+	$(RUSTC) $(RUSTFLAGS) -o $@ $(KERNEL_DIR)/main.rs
 	@grub-file --is-x86-multiboot $@ \
 		&& echo "OK: valid Multiboot header" \
 		|| (echo "ERROR: missing Multiboot header" && false)
@@ -119,5 +92,3 @@ debug: $(ISO)
 
 clean:
 	rm -rf $(BUILD)
-
--include $(DEPS)

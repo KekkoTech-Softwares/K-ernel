@@ -4,9 +4,9 @@
  * kernel.c — the kernel's C entry point.
  *
  * Reached from `_start` (boot.s) once GRUB has loaded the kernel at 1 MiB and
- * boot.s has switched the CPU to 64-bit mode. C here is "freestanding": no
- * libc, no printf, no malloc, no operating system underneath. Anything used has
- * to be written first.
+ * switched the CPU to protected mode. C here is "freestanding": no libc, no
+ * printf, no malloc, no operating system underneath. Anything used has to be
+ * written first.
  */
 
 #include <stdint.h>
@@ -14,8 +14,6 @@
 #include "arch.h"
 #include "kprintf.h"
 #include "ktest.h"
-#include "panic.h"
-#include "pmm.h"
 #include "string.h"
 #include "serial.h"
 #include "version.h"
@@ -32,8 +30,9 @@
  * driver because it is a policy, not a property of the chip. */
 #define TIMER_HZ 100
 
-void kernel_main(uint32_t magic, phys_addr_t mb_info)
+void kernel_main(uint32_t magic, uint32_t *mb_info)
 {
+    (void)mb_info; /* I'll need this memory map during phase 4 (PMM) */
     serial_init();
     vga_init();
     arch_init();
@@ -44,14 +43,6 @@ void kernel_main(uint32_t magic, phys_addr_t mb_info)
      * check how the timer was set up without any suite having to survive a
      * tick arriving in the middle of it. */
     arch_timer_init(TIMER_HZ);
-
-    /* The magic is the gate on everything mb_info points to: without it the
-     * kernel was not loaded by a Multiboot bootloader and that pointer is just
-     * whatever was left in a register. No memory map means no memory. */
-    if (magic != MULTIBOOT_BOOTLOADER_MAGIC)
-        kpanic("not booted through Multiboot: magic 0x%08X", magic);
-    pmm_init(mb_info);
-    ktest_register("pmm", test_pmm);
 
     kinfo("K-ernel is starting...\n");
 
@@ -75,12 +66,18 @@ void kernel_main(uint32_t magic, phys_addr_t mb_info)
     kprintf("Booted through GRUB/Multiboot.\n\n");
 
     kprintf("Multiboot magic: 0x%08X", magic);
-    vga_set_color(VGA_LIGHT_GREEN, VGA_BLACK);
-    kprintf("  [OK]\n");
-    vga_set_color(VGA_LIGHT_GREY, VGA_BLACK);
 
-    kinfo("memory: %u KiB free\n",
-          (unsigned)(pmm_free_frames() * (PMM_FRAME_SIZE / 1024)));
+    if (magic == MULTIBOOT_BOOTLOADER_MAGIC) {
+        vga_set_color(VGA_LIGHT_GREEN, VGA_BLACK);
+        kprintf("  [OK]\n");
+    } else {
+        /* A mismatching magic means the kernel was not loaded by a Multiboot
+         * bootloader, so mb_info is not trustworthy and must not be used. */
+        vga_set_color(VGA_LIGHT_RED, VGA_BLACK);
+        kprintf("  [EXPECTED 0x2BADB002]\n");
+    }
+
+    vga_set_color(VGA_LIGHT_GREY, VGA_BLACK);
 
     /* Interrupts on, at last. Everything that can take one is installed: the
      * gates, the controller, and the one handler that has an owner. */
@@ -98,8 +95,9 @@ void kernel_main(uint32_t magic, phys_addr_t mb_info)
      *
      * The *rate* is a different question and is not asked here. Measuring it
      * needs a clock outside the machine, so it was measured once by hand
-     * against the host's — 2504 ticks in 25.05 s, so 100 Hz — and that is not
-     * something every boot has to redo.
+     * against the host's — roughly 3900 ticks in 39 s, so about 100 Hz, which
+     * is as much precision as timing a serial line through an emulator can
+     * honestly claim — and that is not something every boot has to redo.
      *
      * The first number printed below is rarely 0, and that is not an
      * off-by-one in the counter: the line above spends more than one tick

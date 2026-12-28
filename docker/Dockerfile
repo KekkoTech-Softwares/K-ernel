@@ -1,18 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
 #
-# K-ernel toolchain: Rust + GCC + QEMU + GRUB + xorriso + GDB.
+# K-ernel toolchain: Rust + QEMU + GRUB + xorriso + GDB.
 
 # amd64 is forced because grub-pc-bin (the x86 BIOS boot images) has no arm64
 # build. On Apple Silicon, Docker Desktop emulates amd64 transparently.
 # Pinned by digest: the tag moves whenever Debian republishes it.
 FROM --platform=linux/amd64 debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171
 
-# Debian's own GCC is enough for the C half: it targets the same CPU, and the
-# flags in the Makefile (-ffreestanding, -nostdlib, -mno-red-zone, no SSE) take
-# Linux out of what it produces.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
+    binutils \
     make \
     gdb \
     qemu-system-x86 \
@@ -23,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# rustc and a libcore for x86_64-unknown-none: bare metal, no SSE, no red zone.
+# rustc, its own linker included, and a libcore for x86_64-unknown-none: bare metal, no SSE, no red zone.
 # Two archives pinned by checksum, no rustup: one compiler, one target, forever
 # the same.
 ARG RUST_VERSION=1.101.0

@@ -3,5 +3,9 @@
 //
 // mod.rs — memory management.
 
-mod pmm;
+pub mod pmm;
 mod pmm_test;
+
+use crate::ktest::Suite;
+
+pub const TESTS: &[Suite] = &[("pmm", pmm_test::run)];

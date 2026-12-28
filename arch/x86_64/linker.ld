@@ -5,12 +5,11 @@
  *
  * Loaded at 1 MiB, the first address free of BIOS leftovers, but linked to run
  * in the top 2 GiB: the lower half of the address space belongs to the
- * programs of the future, and -mcmodel=kernel expects exactly this range.
+ * programs of the future, and the "kernel" code model expects exactly this range.
  * Only .boot is linked where it is loaded: it runs before paging is on.
  */
 
 ENTRY(_start)
-EXTERN(_start)      /* it lives in the Rust archive: ask for it by name */
 
 KERNEL_BASE = 0xFFFFFFFF80000000;   /* same value as in arch/x86_64/mod.rs */
 

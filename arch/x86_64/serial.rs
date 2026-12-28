@@ -3,10 +3,6 @@
 //
 // serial.rs — COM1, polled: the kernel log. Unlike the screen it has a history,
 // and QEMU can send it to the host terminal.
-//
-// Called from kernel/kprintf.c; the declarations are in include/serial.h.
-
-use core::ffi::c_char;
 
 use super::io::{inb, outb};
 
@@ -18,8 +14,7 @@ const LINE_CTRL: u16 = COM1 + 3;
 const MODEM_CTRL: u16 = COM1 + 4;
 const LINE_STATUS: u16 = COM1 + 5;
 
-#[unsafe(no_mangle)]
-extern "C" fn serial_init() {
+pub fn init() {
     // SAFETY: the documented 16550 setup sequence, on its own ports.
     unsafe {
         outb(INT_ENABLE, 0x00); // polling, no interrupts
@@ -32,14 +27,13 @@ extern "C" fn serial_init() {
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn serial_putchar(c: c_char) {
-    if c as u8 == b'\n' {
-        serial_putchar(b'\r' as c_char); // terminals expect CRLF
+pub fn put(c: u8) {
+    if c == b'\n' {
+        put(b'\r'); // terminals expect CRLF
     }
     // SAFETY: bit 5 of the line status says the chip can take another byte.
     unsafe {
         while inb(LINE_STATUS) & 0x20 == 0 {}
-        outb(DATA, c as u8);
+        outb(DATA, c);
     }
 }
