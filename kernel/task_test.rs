@@ -30,7 +30,7 @@ fn test_preemption() {
     static STOP: AtomicBool = AtomicBool::new(false);
     static DONE: AtomicU32 = AtomicU32::new(0);
     for i in 0..2 {
-        task::spawn(move || {
+        task::spawn("test", move || {
             while !STOP.load(Relaxed) {
                 TURNS[i].fetch_add(1, Relaxed);
                 spin_loop();
@@ -63,7 +63,7 @@ fn test_isolation() {
     let done = Arc::new(AtomicU32::new(0));
     for seed in 0..4u64 {
         let (results, done) = (results.clone(), done.clone());
-        task::spawn(move || {
+        task::spawn("test", move || {
             let mut all = true;
             let first = work(seed);
             for _ in 0..20 {
@@ -93,7 +93,7 @@ fn test_end() {
     for round in 1..=20 {
         for _ in 0..8 {
             let owned = owned.clone();
-            task::spawn(move || {
+            task::spawn("test", move || {
                 let _owned = owned;
                 ENDED.fetch_add(1, Relaxed);
             });
@@ -113,7 +113,7 @@ fn test_end() {
 /// A stack, seen from the task that runs on it.
 fn test_stack() {
     static RESULT: AtomicU32 = AtomicU32::new(0);
-    task::spawn(|| {
+    task::spawn("test", || {
         let here = 0u8;
         let bottom = (&raw const here) as u64 & !0x7FFF;
         let top = bottom + 0x8000;
@@ -124,6 +124,7 @@ fn test_stack() {
             && probe::read(bottom - 1) == missing
             && probe::read(top) == missing
             && (bottom + 1..=top).contains(&arch::kernel_stack())
+            && task::list().iter().any(|t| t.1 == "test" && t.2 == "running")
             && task::is_stack_guard(bottom - 1)
             && !task::is_stack_guard(bottom);
         RESULT.store(1 + ok as u32, Relaxed);

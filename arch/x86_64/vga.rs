@@ -102,6 +102,7 @@ impl Screen {
     }
 }
 
+/// Empties the screen.
 pub fn init() {
     let s = screen();
     *s = Screen { row: 0, column: 0, attr: 0x07 }; // light grey on black
@@ -111,9 +112,27 @@ pub fn init() {
     s.update_cursor();
 }
 
-pub fn put(c: u8) {
+/// The number a character has in the font of the video card, code page 437.
+pub fn glyph(c: char) -> u8 {
+    match c {
+        '\0'..='\x7F' => c as u8,
+        'à' => 0x85,
+        'è' => 0x8A,
+        'é' => 0x82,
+        'ì' => 0x8D,
+        'ò' => 0x95,
+        'ù' => 0x97,
+        'ç' => 0x87,
+        '°' => 0xF8,
+        '§' => 0x15,
+        '£' => 0x9C,
+        _ => b'?',
+    }
+}
+
+pub fn put(c: char) {
     let s = screen();
-    s.put(c);
+    s.put(glyph(c));
     s.update_cursor();
 }
 

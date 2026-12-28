@@ -113,7 +113,7 @@ fn fatal(f: &Frame, kind: u64) -> ! {
     };
 
     // Whatever the output was set to: the self tests use the serial port alone.
-    console::set_channels(console::ALL);
+    console::set_channels(console::DEVICES);
     console::set_color(Color::LightRed);
     kprint!("\n--- EXCEPTION, vector {}: {source} ---\n", kind & 15);
     for (i, x) in f.x.iter().enumerate() {

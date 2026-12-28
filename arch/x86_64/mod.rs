@@ -7,6 +7,8 @@
 // provides the same ones. Every submodule is private, so generic code cannot
 // reach a port or a descriptor even by mistake.
 
+use alloc::string::String;
+use core::arch::x86_64::__cpuid;
 use core::arch::{asm, global_asm};
 use core::ops::Range;
 
@@ -30,12 +32,15 @@ use crate::multiboot::MemoryMap;
 
 pub use entry::phys_limit;
 pub use gdt::{boot_stack as boot_stack_top, kernel_stack, stack_guards};
+pub use keyboard::{KEYMAPS, guess_keymap, keymap, set_keymap};
 pub use pit::{init as timer_init, ticks as timer_ticks};
 pub use serial::put as serial_put;
 pub use switch::{prepare_stack, switch};
-pub use vga::{put as screen_put, set_color as screen_color};
+pub use vga::{init as screen_clear, put as screen_put, set_color as screen_color};
 
 global_asm!(include_str!("boot.s"));
+
+pub const DEVICES: &str = "VGA screen, serial port, PS/2 keyboard, 8254 timer";
 
 pub const TESTS: &[Suite] = &[
     ("cpu", tests::cpu),
@@ -89,6 +94,30 @@ pub unsafe fn init(magic: u64, mb_info: u64) -> (impl RegionMap, Range<u64>) {
     assert!(magic == BOOTLOADER_MAGIC, "not booted through Multiboot: magic {magic:#010x}");
     // SAFETY: the magic is right.
     unsafe { MemoryMap::from_info(mb_info) }.expect("the bootloader gave no usable memory map")
+}
+
+/// What the CPU calls itself.
+pub fn cpu_name() -> String {
+    if __cpuid(0x8000_0000).eax < 0x8000_0004 {
+        return "x86-64".into();
+    }
+    let words = (0x8000_0002..=0x8000_0004).map(__cpuid).flat_map(|r| [r.eax, r.ebx, r.ecx, r.edx]);
+    // Printable ones only: behind a hypervisor anybody may have written it.
+    let name = words.flat_map(u32::to_le_bytes).filter(|c| matches!(c, b' '..=b'~'));
+    name.map(char::from).collect::<String>().trim().into()
+}
+
+/// Starts the machine again.
+pub fn reboot() {
+    irq_disable();
+    keyboard::reset_cpu();
+    // SAFETY: only takes time.
+    (0..100_000).for_each(|_| unsafe { io::outb(0x80, 0) });
+    // Nobody listened. A CPU that finds no way to report an error resets itself,
+    // and without an IDT there is none.
+    let nothing = [0u16; 5];
+    // SAFETY: nothing runs after this.
+    unsafe { asm!("lidt [{}]", "int3", in(reg) &nothing, options(noreturn)) }
 }
 
 /// Whatever can be typed on. After the self tests, which want no surprises.

@@ -7,6 +7,8 @@
 // device tree the bootloader hands over, so the only thing taken for granted is
 // what an ARM server has: a PL011 serial port, a GICv3 and the generic timer.
 
+use alloc::format;
+use alloc::string::String;
 use core::arch::{asm, global_asm};
 use core::ops::Range;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -34,6 +36,8 @@ pub use timer::{init as timer_init, ticks as timer_ticks};
 
 global_asm!(include_str!("boot.s"));
 
+pub const DEVICES: &str = "PL011 serial port, GICv3, generic timer";
+
 pub const TESTS: &[Suite] = &[
     ("cpu", tests::cpu),
     ("vectors", tests::vectors),
@@ -57,6 +61,11 @@ static UART: AtomicU64 = AtomicU64::new(0);
 static UART_LINE: AtomicU32 = AtomicU32::new(0);
 static DISTRIBUTOR: AtomicU64 = AtomicU64::new(0);
 static REDISTRIBUTOR: AtomicU64 = AtomicU64::new(0);
+
+/// The instruction that reaches the firmware, or 0.
+static PSCI: AtomicU32 = AtomicU32::new(0);
+const HVC: u32 = 1;
+const SMC: u32 = 2;
 
 unsafe extern "C" {
     static boot_stack_guard: u8;
@@ -102,8 +111,47 @@ pub fn devices() -> [Range<u64>; 3] {
 }
 
 /// No screen: there is no such thing every ARM machine has.
-pub fn screen_put(_c: u8) {}
+pub fn screen_put(_c: char) {}
+pub fn screen_clear() {}
 pub fn screen_color(_color: u8) {}
+
+/// No keyboard either: whoever is behind the serial port sends characters.
+pub const KEYMAPS: &[&str] = &[];
+pub fn keymap() -> Option<usize> {
+    None
+}
+pub fn set_keymap(_keymap: usize) {}
+pub fn guess_keymap() -> Option<usize> {
+    None
+}
+
+/// What the CPU says of itself: who made it, and which one it is.
+pub fn cpu_name() -> String {
+    let midr: u64;
+    // SAFETY: only reads the register.
+    unsafe { asm!("mrs {}, midr_el1", out(reg) midr, options(nomem, nostack)) }
+    let maker = match midr >> 24 & 0xFF {
+        0x41 => "Arm",
+        0x61 => "Apple",
+        _ => "unknown maker",
+    };
+    format!("ARMv8-A, {maker}, part {:#05x} (id {midr:#010x})", midr >> 4 & 0xFFF)
+}
+
+/// Starts the machine again, if there is a firmware to ask (PSCI). Returns if not.
+pub fn reboot() {
+    const SYSTEM_RESET: u64 = 0x8400_0009;
+    // SAFETY: the device tree says who answers this call, and nobody comes back
+    // from it unless it was refused. If the tree lies this is a fault, and a panic:
+    // the machine was on its way out anyway. x0 to x17 are the callee's.
+    unsafe {
+        match PSCI.load(Ordering::Relaxed) {
+            HVC => asm!("hvc #0", inout("x0") SYSTEM_RESET => _, clobber_abi("C")),
+            SMC => asm!("smc #0", inout("x0") SYSTEM_RESET => _, clobber_abi("C")),
+            _ => {}
+        }
+    }
+}
 
 /// Once, first thing: the console works from here on, and whatever goes wrong
 /// before it does so in silence. Returns the memory map, and the physical range
@@ -132,6 +180,13 @@ pub unsafe fn init(device_tree: u64, load_address: u64) -> (impl RegionMap, Rang
     UART.store(uart, Ordering::Relaxed);
     // SAFETY: mapped as device memory by boot.s, and then by paging::init().
     unsafe { serial::init(mapped(uart, PAGE)) };
+
+    let psci = match tree.device("arm,psci-0.2").and_then(|n| n.method()) {
+        Some(b"hvc") => HVC,
+        Some(b"smc") => SMC,
+        _ => 0,
+    };
+    PSCI.store(psci, Ordering::Relaxed);
 
     let line = tree.device("arm,pl011").and_then(|n| n.gic_interrupt()).filter(|&l| l >= 32);
     UART_LINE.store(line.unwrap_or(0), Ordering::Relaxed);

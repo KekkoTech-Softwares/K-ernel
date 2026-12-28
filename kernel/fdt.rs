@@ -142,6 +142,7 @@ pub struct Node<'a> {
     compatible: &'a [u8],
     reg: &'a [u8],
     interrupts: &'a [u8],
+    method: &'a [u8],
     disabled: bool,
     /// How many 32-bit cells make an address and a size, in `reg`.
     cells: (u32, u32),
@@ -156,6 +157,11 @@ impl<'a> Node<'a> {
 
     pub fn regs(&self) -> Regs<'a> {
         Regs { bytes: self.reg, cells: self.cells }
+    }
+
+    /// How to call the firmware.
+    pub fn method(&self) -> Option<&'a [u8]> {
+        c_string(self.method)
     }
 
     pub fn gic_interrupt(&self) -> Option<u32> {
@@ -257,6 +263,7 @@ impl<'a> Nodes<'a> {
             compatible: b"",
             reg: b"",
             interrupts: b"",
+            method: b"",
             disabled: false,
             cells: self.cells.get(self.depth - 1).copied().unwrap_or((0, 0)),
         };
@@ -273,6 +280,7 @@ impl<'a> Nodes<'a> {
                         b"compatible" => node.compatible = value,
                         b"reg" => node.reg = value,
                         b"interrupts" => node.interrupts = value,
+                        b"method" => node.method = value,
                         b"status" => node.disabled = !matches!(value, b"okay\0" | b"ok\0"),
                         b"#address-cells" => own.0 = u32_at(value, 0)?,
                         b"#size-cells" => own.1 = u32_at(value, 0)?,

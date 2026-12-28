@@ -148,7 +148,7 @@ arch/x86_64/gdt.rs    GDT, TSS and the interrupt stacks
 arch/x86_64/idt.rs    IDT, entry stubs, dispatcher and register dump
 arch/x86_64/pic.rs    8259A pair: remapped off the exception vectors, masks, EOI
 arch/x86_64/pit.rs    8254 timer: 100 Hz on IRQ 0, 64-bit tick counter
-arch/x86_64/keyboard.rs PS/2 keyboard, US layout
+arch/x86_64/keyboard.rs PS/2 keyboard, US and Italian layouts
 arch/x86_64/paging.rs What the bits of a page table entry mean
 arch/x86_64/probe.rs  Touches an address to see whether it faults, for the self tests
 arch/x86_64/tests.rs  Self tests that read the machine state back from the CPU
@@ -171,6 +171,7 @@ kernel/mm/pmm.rs      Physical memory manager: a bitmap, one bit per 4 KiB frame
 kernel/mm/paging.rs   Page tables, common to the two machines
 kernel/mm/heap.rs     Dynamic memory, behind Box, Vec and the others
 kernel/lock.rs        Data shared with interrupt handlers
+kernel/shell.rs       The prompt and its commands
 kernel/task.rs        Kernel tasks and the scheduler: round robin, 10 ms each
 kernel/**/*_test.rs   Self tests, broken maps and forbidden accesses included
 easter-egg/           The first C files of the kernel, as they were written
@@ -374,7 +375,7 @@ arch/x86_64/gdt.rs    GDT, TSS e gli stack di interrupt
 arch/x86_64/idt.rs    IDT, stub di ingresso, dispatcher e dump dei registri
 arch/x86_64/pic.rs    Coppia 8259A: rimappata fuori dai vettori delle eccezioni, maschere, EOI
 arch/x86_64/pit.rs    Timer 8254: 100 Hz su IRQ 0, contatore di tick a 64 bit
-arch/x86_64/keyboard.rs Tastiera PS/2, layout US
+arch/x86_64/keyboard.rs Tastiera PS/2, layout US e italiano
 arch/x86_64/paging.rs Che cosa significano i bit di una voce delle page table
 arch/x86_64/probe.rs  Tocca un indirizzo per vedere se dà un fault, per i self test
 arch/x86_64/tests.rs  Self test che rileggono dalla CPU lo stato della macchina
@@ -397,6 +398,7 @@ kernel/mm/pmm.rs      Gestore della memoria fisica: una bitmap, un bit per frame
 kernel/mm/paging.rs   Page table, comuni alle due macchine
 kernel/mm/heap.rs     Memoria dinamica, dietro a Box, Vec e gli altri
 kernel/lock.rs        Dati condivisi con i gestori di interrupt
+kernel/shell.rs       Il prompt e i suoi comandi
 kernel/task.rs        Task del kernel e scheduler: a turno, 10 ms ciascuno
 kernel/**/*_test.rs   Self test, comprese mappe malformate e accessi vietati
 easter-egg/           I primi file C del kernel, così come furono scritti

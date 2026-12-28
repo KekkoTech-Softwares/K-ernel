@@ -272,6 +272,10 @@ pub fn free_contig(base: u64, count: usize) {
     }
 }
 
+pub fn free_kib() -> u64 {
+    free_frames() as u64 * FRAME_SIZE / 1024
+}
+
 pub fn free_frames() -> usize {
     PMM.with(|pmm| pmm.free_frames())
 }

@@ -41,6 +41,8 @@ pub fn is_stack_guard(at: u64) -> bool {
 type Entry = Box<dyn FnOnce() + Send>;
 
 struct Task {
+    id: u64,
+    name: &'static str,
     /// The stack pointer, while the task is not running. Shared, because
     /// arch::switch() writes it after the task has gone back to its queue.
     sp: Arc<AtomicU64>,
@@ -73,6 +75,8 @@ struct Scheduler {
     sleeping: Vec<(u64, Task)>,
     /// Stacks of dead tasks. They stay mapped, for the next ones.
     free_slots: Vec<u64>,
+    /// Tasks ever made.
+    ids: u64,
     /// Stacks ever made.
     slots: u64,
 }
@@ -111,13 +115,16 @@ impl Scheduler {
         slot
     }
 
-    fn create(&mut self, entry: Entry, idle: bool) -> Task {
+    fn create(&mut self, name: &'static str, entry: Entry, idle: bool) -> Task {
         let slot = self.new_slot();
         self.make_room();
         let stack_top = stack(slot).end;
         // SAFETY: a stack of STACK_SIZE bytes that no task is using.
         let sp = unsafe { arch::prepare_stack(stack_top, start) };
+        self.ids += 1;
         Task {
+            id: self.ids - 1,
+            name,
             sp: Arc::new(AtomicU64::new(sp)),
             stack_top,
             slot: Some(slot),
@@ -204,6 +211,8 @@ pub fn init() {
         assert!(s.is_none(), "task: init() twice");
         let scheduler = s.insert(Scheduler {
             current: Task {
+                id: 0,
+                name: "shell",
                 sp: Arc::new(AtomicU64::new(0)),
                 stack_top: arch::boot_stack_top(),
                 slot: None,
@@ -214,9 +223,11 @@ pub fn init() {
             ready: VecDeque::new(),
             sleeping: Vec::new(),
             free_slots: Vec::new(),
+            ids: 1,
             slots: 0,
         });
         let idle = scheduler.create(
+            "idle",
             Box::new(|| {
                 loop {
                     arch::halt();
@@ -231,11 +242,11 @@ pub fn init() {
 /// Starts a task. It ends when `f` returns.
 // ponytail: no memory is a panic. An error to return, before anything from outside
 // the kernel can ask for a task.
-pub fn spawn(f: impl FnOnce() + Send + 'static) {
+pub fn spawn(name: &'static str, f: impl FnOnce() + Send + 'static) {
     let entry = Box::new(f);
     SCHEDULER.with(|s| {
         let s = s.as_mut().expect("task: spawn() before init()");
-        let task = s.create(entry, false);
+        let task = s.create(name, entry, false);
         s.ready.push_back(task);
     });
 }
@@ -261,4 +272,21 @@ pub fn tick() {
 /// Stacks that were made, and how many of them wait for a new task.
 pub fn stacks() -> (u64, usize) {
     SCHEDULER.with(|s| s.as_ref().map_or((0, 0), |s| (s.slots, s.free_slots.len())))
+}
+
+/// Every task: number, name, and what it is doing.
+pub fn list() -> Vec<(u64, &'static str, &'static str)> {
+    let mut all = SCHEDULER.with(|s| {
+        let mut all = Vec::new();
+        if let Some(s) = s {
+            let mut add = |t: &Task, state| all.push((t.id, t.name, state));
+            add(&s.current, "running");
+            s.idle.iter().for_each(|t| add(t, "waiting for the others to rest"));
+            s.ready.iter().for_each(|t| add(t, "ready"));
+            s.sleeping.iter().for_each(|(_, t)| add(t, "sleeping"));
+        }
+        all
+    });
+    all.sort_unstable();
+    all
 }

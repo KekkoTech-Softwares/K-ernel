@@ -8,12 +8,14 @@
 // They run with interrupts off, except for the few instructions around the one
 // they take on purpose: their own int3.
 
+use alloc::string::String;
 use core::arch::asm;
 use core::sync::atomic::Ordering::Relaxed;
 
 use super::gdt::{self, Tss};
 use super::idt::{self, Gate};
 use super::keyboard::Decoder;
+use super::vga;
 use super::{pic, pit, probe};
 use crate::ktest::kcheck;
 use crate::mm::paging::{DIRECT_MAP, Fault};
@@ -221,31 +223,50 @@ pub fn pit() {
 }
 
 pub fn keyboard() {
-    // What comes out of a sequence of scan codes, padded with zeroes.
-    let typed = |codes: &[u8]| {
-        let (mut decoder, mut out, mut len) = (Decoder::new(), [0u8; 8], 0);
-        for &code in codes {
-            if let Some(c) = decoder.feed(code) {
-                out[len] = c;
-                len += 1;
-            }
-        }
-        out
+    let typed_on = |keymap, codes: &[u8]| {
+        let mut decoder = Decoder::new();
+        decoder.keymap = keymap;
+        codes.iter().filter_map(|&code| decoder.feed(code)).collect::<String>()
     };
-    kcheck!(typed(&[0x1E, 0x9E, 0x30, 0x39, 0x1C]) == *b"ab \n\0\0\0\0");
+    let typed = |codes: &[u8]| typed_on(0, codes);
+    kcheck!(typed(&[0x1E, 0x9E, 0x30, 0x39, 0x1C]) == "ab \n");
     // Shift, either one, until it is released.
-    kcheck!(typed(&[0x2A, 0x1E, 0x02, 0xAA, 0x1E]) == *b"A!a\0\0\0\0\0");
-    kcheck!(typed(&[0x2A, 0x36, 0xAA, 0x1E, 0xB6, 0x1E]) == *b"Aa\0\0\0\0\0\0");
+    kcheck!(typed(&[0x2A, 0x1E, 0x02, 0xAA, 0x1E]) == "A!a");
+    kcheck!(typed(&[0x2A, 0x36, 0xAA, 0x1E, 0xB6, 0x1E]) == "Aa");
     // Caps Lock: letters only, and shift turns it round.
-    kcheck!(typed(&[0x3A, 0xBA, 0x1E, 0x02, 0x2A, 0x1E, 0x02]) == *b"A1a!\0\0\0\0");
+    kcheck!(typed(&[0x3A, 0xBA, 0x1E, 0x02, 0x2A, 0x1E, 0x02]) == "A1a!");
     // Arrows write nothing, not even the digits they share a code with.
-    kcheck!(typed(&[0xE0, 0x48, 0xE0, 0xC8, 0x48]) == *b"8\0\0\0\0\0\0\0");
+    kcheck!(typed(&[0xE0, 0x48, 0xE0, 0xC8, 0x48]) == "8");
     // The shift some keys pretend to press, and the keypad's slash.
-    kcheck!(typed(&[0xE0, 0x2A, 0x1E, 0xE0, 0x35]) == *b"a/\0\0\0\0\0\0");
+    kcheck!(typed(&[0xE0, 0x2A, 0x1E, 0xE0, 0x35]) == "a/");
     // Pause, then a letter.
-    kcheck!(typed(&[0xE1, 0x1D, 0x45, 0xE1, 0x9D, 0xC5, 0x1E]) == *b"a\0\0\0\0\0\0\0");
+    kcheck!(typed(&[0xE1, 0x1D, 0x45, 0xE1, 0x9D, 0xC5, 0x1E]) == "a");
+    // Italian: the - and the / change places with others, but not on the keypad.
+    kcheck!(typed_on(1, &[0x35, 0x0C, 0x2A, 0x08, 0x0C, 0xAA, 0xE0, 0x35, 0x4A]) == "-'/?/-");
+    kcheck!(typed_on(1, &[0x1A, 0x28, 0x27, 0x2B, 0x0D, 0x2A, 0x1A]) == "\u{E8}\u{E0}\u{F2}\u{F9}\u{EC}\u{E9}");
+    // AltGr, with Shift too, until it is released. On its own it writes nothing.
+    kcheck!(typed_on(1, &[0xE0, 0x38, 0x27, 0x28, 0x1E, 0x2A, 0x1A, 0xE0, 0xB8, 0xAA, 0x1E]) == "@#{a");
+    kcheck!(typed(&[0x56, 0x0C, 0x35]) == "\\-/");
+
+    let guess = |codes: &[u8]| {
+        let mut decoder = Decoder::new();
+        for &code in codes {
+            decoder.feed(code);
+        }
+        decoder.guess
+    };
+    kcheck!(guess(&[0x0C]) == Some(0) && guess(&[0x35]) == Some(1));
+    // The keypad has them in the same place on both; a release is not an answer.
+    kcheck!(guess(&[0x4A, 0xE0, 0x35, 0x8C, 0xB5, 0x1E]).is_none());
+
+    // What can be typed can be shown.
+    kcheck!(crate::input::EXTRA.chars().all(|c| vga::glyph(c) != b'?'));
+
     // Every byte, in every state: no key is outside the tables.
-    let mut decoder = Decoder::new();
-    let count = (0..=0xFFFFu32).filter(|&i| decoder.feed((i * 167 >> 3) as u8).is_some()).count();
-    kcheck!(count > 0);
+    for keymap in 0..2 {
+        let mut decoder = Decoder::new();
+        decoder.keymap = keymap;
+        let codes = (0..=0xFFFFu32).map(|i| (i * 167 >> 3) as u8);
+        kcheck!(codes.filter(|&code| decoder.feed(code).is_some()).count() > 0);
+    }
 }

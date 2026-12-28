@@ -226,7 +226,7 @@ fn fatal(f: &Frame, cr2: u64) -> ! {
     let name = NAMES[f.vector as usize];
 
     // Whatever the output was set to: the self tests use the serial port alone.
-    console::set_channels(console::ALL);
+    console::set_channels(console::DEVICES);
     console::set_color(Color::LightRed);
     kprint!("\n--- EXCEPTION {}: {name} ---\n", f.vector);
     kprint!("rax={:016x} rbx={:016x} rcx={:016x}\n", f.rax, f.rbx, f.rcx);
