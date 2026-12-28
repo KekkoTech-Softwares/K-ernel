@@ -6,10 +6,11 @@
 // Most of it runs on a private 64-frame allocator: exhaustion and bad frees
 // can be provoked there without touching the memory the kernel lives on.
 
+use super::Region;
+use super::paging::kernel_image;
 use super::pmm::{FRAME_SIZE, Pmm, alloc_contig, free_contig, free_frames, place};
-use crate::arch::kernel_image;
 use crate::ktest::kcheck;
-use crate::multiboot::{MemoryMap, Region};
+use crate::multiboot::MemoryMap;
 
 /// Writes one map record into `out`, returns how many bytes it took.
 fn put(out: &mut [u8], size: u32, base: u64, len: u64, kind: u32) -> usize {
@@ -100,19 +101,21 @@ fn test_place() {
     let taken = [0..0x4000, 0x10_4000..0x10_4001];
 
     // Past the reserved record, then past the second taken range.
-    let found = place(&map, 1 << 32, |_| 0x2000, &taken);
+    let found = place(&map, 0..1 << 32, |_| 0x2000, &taken);
     kcheck!(found == Ok((0x1_1000_0000, Some(0x10_5000))));
     // One page fits in what is left of the first region.
-    kcheck!(place(&map, 1 << 32, |_| 0x1000, &taken).unwrap().1 == Some(0x4000));
+    kcheck!(place(&map, 0..1 << 32, |_| 0x1000, &taken).unwrap().1 == Some(0x4000));
     // Only the last region is big enough, and it is beyond the limit.
-    kcheck!(place(&map, 1 << 32, |_| 0x20_0000, &taken).unwrap().1.is_none());
-    kcheck!(place(&map, 1 << 33, |_| 0x20_0000, &taken).unwrap().1 == Some(1 << 32));
-    kcheck!(place(&MemoryMap::new(&b[..used - 1]), 1 << 32, |_| 1, &taken).is_err());
+    kcheck!(place(&map, 0..1 << 32, |_| 0x20_0000, &taken).unwrap().1.is_none());
+    kcheck!(place(&map, 0..1 << 33, |_| 0x20_0000, &taken).unwrap().1 == Some(1 << 32));
+    // Nothing below the window either.
+    kcheck!(place(&map, 0x11_0000..1 << 32, |_| 0x1000, &taken).unwrap().1 == Some(0x11_0000));
+    kcheck!(place(&MemoryMap::new(&b[..used - 1]), 0..1 << 32, |_| 1, &taken).is_err());
 }
 
 /// The real allocator, on the real map.
 fn test_global() {
-    let (start, end) = kernel_image();
+    let (start, end) = (kernel_image().start, kernel_image().end);
     let before = free_frames();
     let (Some(one), Some(run)) = (alloc_contig(1, 1), alloc_contig(16, 16)) else {
         kcheck!(before < 17); // out of memory with memory left

@@ -4,7 +4,7 @@
 // vga.rs — 80x25 text terminal: a grid of 2-byte cells at 0xB8000, character
 // in the low byte, colour in the high one.
 
-use super::DIRECT_MAP;
+use crate::mm::paging::DIRECT_MAP;
 use super::io::outb;
 use crate::RacyCell;
 

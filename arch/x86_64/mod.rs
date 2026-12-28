@@ -8,21 +8,26 @@
 // reach a port or a descriptor even by mistake.
 
 use core::arch::{asm, global_asm};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::ops::Range;
 
 mod gdt;
 mod idt;
 mod io;
-mod paging;
+#[path = "paging.rs"]
+pub mod entry;
 mod pic;
 mod pit;
+pub mod probe;
 mod serial;
 mod tests;
 mod vga;
 
 use crate::ktest::Suite;
+use crate::mm::RegionMap;
+use crate::multiboot::MemoryMap;
 
-pub use paging::{init as paging_init, phys_limit};
+pub use entry::phys_limit;
+pub use gdt::stack_guards;
 pub use pit::{init as timer_init, ticks as timer_ticks};
 pub use serial::put as serial_put;
 pub use vga::{put as screen_put, set_color as screen_color};
@@ -35,39 +40,37 @@ pub const TESTS: &[Suite] = &[
     ("pic", tests::pic),
     ("idt", tests::idt),
     ("pit", tests::pit),
-    ("paging", tests::paging),
 ];
 
-/// Where the kernel image is linked. Same value as in linker.ld.
-const KERNEL_BASE: u64 = 0xFFFF_FFFF_8000_0000;
-/// Where physical memory is mapped.
-const DIRECT_MAP: u64 = 0xFFFF_8000_0000_0000;
-/// How much of it. boot.s maps 4 GiB, paging::init() raises it to all there is.
-static DIRECT_MAP_SIZE: AtomicU64 = AtomicU64::new(4 << 30);
+/// boot.s maps the first 4 GiB.
+pub const BOOT_MAPPED: u64 = 4 << 30;
+/// Mapped even where the memory map says nothing: the screen, the interrupt
+/// controllers and the firmware tables are all below here.
+pub const ALWAYS_MAPPED: u64 = 4 << 30;
 
-unsafe extern "C" {
-    // Not variables: the linker script gives these two names an address.
-    static kernel_start: u8;
-    static kernel_end: u8;
+/// Loaded where linked, minus the base.
+pub fn load_address() -> u64 {
+    0
 }
 
-/// The physical range of the kernel image, .bss and boot stack included.
-pub fn kernel_image() -> (u64, u64) {
-    (
-        (&raw const kernel_start) as u64 - KERNEL_BASE,
-        (&raw const kernel_end) as u64 - KERNEL_BASE,
-    )
+/// Nothing to do: every mapping goes through the caches, boot.s's included.
+pub fn flush_cache(_at: *const u8, _len: u64) {}
+
+/// Registers outside what ALWAYS_MAPPED covers.
+pub fn devices() -> [Range<u64>; 0] {
+    []
 }
 
-/// The address to use to reach `len` bytes of physical memory, or None where
-/// nothing is mapped. The pointer is valid, what it points to may not be RAM.
-pub fn phys_to_virt(phys: u64, len: u64) -> Option<*mut u8> {
-    let mapped = DIRECT_MAP_SIZE.load(Ordering::Relaxed);
-    (phys.checked_add(len)? <= mapped).then_some((DIRECT_MAP + phys) as *mut u8)
-}
+/// What a Multiboot bootloader leaves in eax. Not the header magic (0x1BADB002)
+/// it looks for inside the kernel.
+const BOOTLOADER_MAGIC: u64 = 0x2BAD_B002;
 
-/// Once, first thing. The console works from here on.
-pub fn init() {
+/// Once, first thing: the console works from here on. Returns the memory map,
+/// and the physical range it is in.
+///
+/// # Safety
+/// The arguments are the ones boot.s gave to kernel_main().
+pub unsafe fn init(magic: u64, mb_info: u64) -> (impl RegionMap, Range<u64>) {
     serial::init();
     vga::init();
     gdt::init();
@@ -75,6 +78,12 @@ pub fn init() {
     // CPU exceptions. By the time a gate exists, every line is masked and moved.
     pic::remap();
     idt::init();
+
+    // The magic is the gate on everything mb_info points to: without it that
+    // address is just whatever was left in a register.
+    assert!(magic == BOOTLOADER_MAGIC, "not booted through Multiboot: magic {magic:#010x}");
+    // SAFETY: the magic is right.
+    unsafe { MemoryMap::from_info(mb_info) }.expect("the bootloader gave no usable memory map")
 }
 
 // None of these three says nomem: that is what keeps the compiler from moving

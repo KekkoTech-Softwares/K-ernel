@@ -9,12 +9,13 @@
 use core::ops::Range;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::multiboot::MemoryMap;
+use super::paging::{kernel_image, phys_to_virt};
+use super::RegionMap;
 use crate::{RacyCell, arch};
 
 pub const FRAME_SIZE: u64 = 4096;
 
-/// Below 1 MiB live the BIOS data, the video memory and the option ROMs, and
+/// On a PC, below 1 MiB live the BIOS data, the video memory and the option ROMs, and
 /// the map calls some of it available. Never handing it out also keeps a page
 /// there for the real-mode trampoline a second CPU will need.
 const LOW_MEMORY: u64 = 1024 * 1024;
@@ -94,7 +95,7 @@ impl<'a> Pmm<'a> {
     /// Everything available, then minus everything that is not: firmware maps
     /// do overlap, and where they do the reservation has to win whatever the
     /// order of the records.
-    pub fn load(&mut self, map: MemoryMap) -> Result<(), ()> {
+    pub fn load(&mut self, map: impl RegionMap) -> Result<(), ()> {
         for region in map.clone() {
             let r = region?;
             if r.available {
@@ -174,11 +175,11 @@ impl<'a> Pmm<'a> {
 }
 
 /// Where RAM ends, and where `size(end)` bytes fit without stepping on anything:
-/// inside one available region, below `limit`, clear of `taken` and of whatever
+/// inside one available region and `window`, clear of `taken` and of whatever
 /// the map calls reserved.
 pub fn place(
-    map: &MemoryMap,
-    limit: u64,
+    map: &impl RegionMap,
+    window: Range<u64>,
     size: impl Fn(u64) -> u64,
     taken: &[Range<u64>],
 ) -> Result<(u64, Option<u64>), ()> {
@@ -207,8 +208,8 @@ pub fn place(
         }
     };
     let place = map.clone().flatten().filter(|r| r.available).find_map(|r| {
-        let at = clear(r.base.checked_next_multiple_of(FRAME_SIZE)?)?;
-        let end = r.base.saturating_add(r.len).min(limit);
+        let at = clear(r.base.max(window.start).checked_next_multiple_of(FRAME_SIZE)?)?;
+        let end = r.base.saturating_add(r.len).min(window.end);
         (at.checked_add(size)? <= end).then_some(at)
     });
     Ok((ram_end, place))
@@ -236,27 +237,25 @@ fn with<R>(f: impl FnOnce(&mut Pmm<'static>) -> R) -> R {
     result
 }
 
-/// Reads the Multiboot memory map and takes ownership of the RAM it describes.
-/// Returns where that RAM ends. Once, at boot. A map that does not hold together
-/// panics: guessing which RAM exists is worse than not booting.
+/// Takes ownership of the RAM the map describes, and returns where it ends. Once,
+/// at boot. A map that does not hold together panics: guessing which RAM exists
+/// is worse than not booting. The range the map itself is in stays reserved.
 ///
 /// # Safety
-/// `mb_info` is what the bootloader left in ebx, and its magic was right.
-pub unsafe fn init(mb_info: u64) -> u64 {
-    // SAFETY: forwarded to the caller.
-    let (map, map_bytes) = unsafe { MemoryMap::from_info(mb_info) }
-        .expect("pmm: the bootloader gave no usable memory map");
-    let (kernel_start, kernel_end) = arch::kernel_image();
+/// What the map calls available is RAM, and nobody else is using it.
+pub unsafe fn init(map: impl RegionMap, map_bytes: Range<u64>) -> u64 {
+    let kernel = kernel_image();
 
     // The bitmaps take 64 KiB per GiB, and there is no allocator yet to ask.
     let words = |ram_end: u64| (ram_end / FRAME_SIZE).div_ceil(32);
-    let taken = [0..LOW_MEMORY, kernel_start..kernel_end, map_bytes];
-    let (ram_end, place) = place(&map, 4 << 30, |end| words(end) * 8, &taken)
+    let taken = [0..LOW_MEMORY, kernel.clone(), map_bytes.clone()];
+    let (ram_end, place) = place(&map, 0..arch::BOOT_MAPPED, |end| words(end) * 8, &taken)
         .expect("pmm: malformed memory map");
     let place = place.expect("pmm: no room for the bitmap");
     let words = words(ram_end) as usize;
     let bytes = words as u64 * 8;
-    let bitmap = arch::phys_to_virt(place, bytes).expect("pmm: bitmap out of reach").cast::<u32>();
+    let bitmap = phys_to_virt(place, bytes).expect("pmm: bitmap out of reach").cast::<u32>();
+    arch::flush_cache(bitmap.cast(), bytes);
     // SAFETY: page aligned, RAM, mapped, and used by nobody: that is what place()
     // looked for. Two halves that do not overlap, reserved below for good.
     let (free, owned) = unsafe {
@@ -270,9 +269,9 @@ pub unsafe fn init(mb_info: u64) -> u64 {
     with(|pmm| {
         *pmm = Pmm::new(free, owned);
         pmm.load(map).expect("pmm: malformed memory map");
-        pmm.reserve(0, LOW_MEMORY);
-        pmm.reserve(kernel_start, kernel_end - kernel_start);
-        pmm.reserve(place, bytes);
+        for r in taken.iter().chain([&(place..place + bytes)]) {
+            pmm.reserve(r.start, r.end - r.start);
+        }
     });
     ram_end
 }

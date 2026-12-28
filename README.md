@@ -1,7 +1,7 @@
 # K-ernel
 
-A 64-bit x86-64 kernel written from scratch, in Rust.
-Un kernel x86-64 a 64 bit scritto da zero, in Rust.
+A 64-bit kernel for x86-64 and ARMv8 written from scratch, in Rust.
+Un kernel a 64 bit per x86-64 e ARMv8 scritto da zero, in Rust.
 
 **[English](#english) · [Italiano](#italiano)**
 
@@ -15,48 +15,53 @@ be a memory bug. It is **pre-alpha** (version 0.3.0, "Leonardo"): not usable
 for real work yet.
 
 It uses no standard library: the code runs *freestanding*, with no operating
-system beneath it. Booting goes through GRUB and the Multiboot standard; GRUB
-hands over in 32-bit protected mode and the kernel switches to 64-bit long mode
-itself.
+system beneath it. On x86-64 it boots through GRUB and the Multiboot standard, on
+ARM through the Linux boot protocol, which QEMU and U-Boot speak; either way it
+takes the machine to the 64-bit mode it wants by itself.
 
 The tree is split between architecture-independent code (`kernel/`) and
-machine-specific code (`arch/<arch>/`), so that adding ARM or RISC-V later does
-not mean rewriting everything. The former 32-bit (i686) port has been removed
-and lives on in the git history.
+machine-specific code (`arch/<arch>/`): the memory manager, page tables included,
+is the same on both machines. The former 32-bit (i686) port has been removed and
+lives on in the git history.
 
 ### Status
 
-The kernel runs in 64-bit mode in the upper half of the address space. All
-physical memory up to 4 GiB is also mapped at `0xFFFF800000000000`, never
-executable, and the identity map is gone: a null pointer is a page fault. It
-installs its own GDT and IDT, turns an unhandled CPU exception into a register
-dump and a halt (double fault, NMI and machine check run on their own stacks),
-and keeps time on the 8254 at 100 Hz. It reads the memory map GRUB provides and
-hands out physical memory one 4 KiB frame, or one contiguous run, at a time.
-Every boot runs a self-test suite that asks the hardware what it actually
-loaded.
+The kernel runs in the upper half of a 64-bit address space, on page tables of its
+own where no page is both writable and executable. A null pointer or a stack that
+runs out is a fault, and an unhandled fault is a register dump and a halt. It
+hands out all the RAM the machine declares, one 4 KiB frame or one contiguous run
+at a time, and keeps time at 100 Hz. Every boot runs a self-test suite that asks
+the hardware what it actually loaded, and tries what must not work.
 
-For now only the first 4 GiB of RAM are used (the rest is ignored until full
-paging arrives), and the kernel image itself is not yet write-protected: W^X
-comes with the new page tables.
+|                | x86-64                         | ARMv8-A (aarch64)                  |
+| -------------- | ------------------------------ | ---------------------------------- |
+| Boot           | GRUB, Multiboot                | Linux boot protocol, from EL1 or EL2 |
+| Memory map     | from Multiboot                 | from the device tree               |
+| Interrupts     | 8259A                          | GICv3                              |
+| Timer          | 8254                           | generic timer                      |
+| Output         | VGA text, COM1                 | PL011                              |
+| Tried on       | QEMU                           | QEMU `virt`                        |
+
+Neither has been tried on real hardware yet.
 
 - [x] **Phase 0** — development environment (cross-compiled toolchain)
 - [x] **Phase 1** — boot via GRUB/Multiboot, VGA and serial output
 - [x] **Phase 2** — GDT and TSS (segmentation)
 - [ ] **Phase 3** — IDT, exceptions and hardware interrupts (timer done, keyboard next)
-- [ ] **Phase 4** — memory management (PMM done; next 4-level paging with W^X, then heap)
+- [ ] **Phase 4** — memory management (physical allocator and paging with W^X done; heap next)
 - [ ] **Phase 5** — multitasking
 - [ ] **Phase 6** — drivers and filesystem
 
 ### Requirements
 
-The kernel needs an **x86-64 CPU with no-execute support**; on anything else it
-stops at boot with a message.
+On a PC the kernel needs an **x86-64 CPU with no-execute support**; on an older one
+it stops at boot with a message. On ARM it needs a 64-bit CPU, a GICv3 and a PL011
+serial port.
 
 To build it, the only requirement on the host machine is **Docker**: the project
-ships an image with the whole toolchain, namely `rustc` 1.101.0 (target
-`x86_64-unknown-none`) with its own linker, GNU binutils, GNU Make, GDB, QEMU and
-GRUB with `xorriso` for building bootable ISOs.
+ships an image with the whole toolchain, namely `rustc` 1.101.0 with its own
+linker, GNU binutils, GNU Make, GDB, QEMU for both machines, and GRUB with
+`xorriso` for building bootable ISOs.
 
 > **Note for Apple Silicon (and other ARM machines)**
 > The image is pinned to `linux/amd64` because `grub-pc-bin`, which holds the
@@ -76,9 +81,15 @@ the project mounted at `/kernel`, building the image on first run:
 From there, inside the container:
 
 ```sh
-make            # builds the kernel to build/kernel.bin
-make iso        # generates the bootable image build/k-ernel.iso
+make            # builds the kernel to build/x86_64/kernel.elf
+make image      # generates what the machine boots: here, build/x86_64/k-ernel.iso
 make run        # boots the kernel in QEMU
+```
+
+Everything is for x86-64 unless told otherwise. For ARM, add `ARCH=aarch64`:
+
+```sh
+make ARCH=aarch64 run
 ```
 
 Edits made by the editor on the host are visible in the container immediately:
@@ -89,9 +100,8 @@ no need to rebuild the image or reopen the shell.
 | Command        | What it does                                                   |
 | -------------- | -------------------------------------------------------------- |
 | `make run`     | Boots QEMU with no graphical window; serial output arrives straight in the terminal. |
-| `make run-vga` | Shows the real VGA screen rendered in the terminal; serial goes to `build/serial.log`. |
+| `make run-vga` | Shows the real VGA screen rendered in the terminal; serial goes to `build/x86_64/serial.log`. x86-64 only. |
 | `make debug`   | Boots QEMU halted, waiting for GDB on port 1234.               |
-| `make check`   | Verifies the binary carries a valid Multiboot header.          |
 | `make clean`   | Removes all build artifacts.                                   |
 
 To quit QEMU: `Ctrl-C`.
@@ -107,7 +117,7 @@ Run `make debug` in one terminal, then open a second shell in the container
 (`docker exec -it <container> bash`) and attach:
 
 ```sh
-gdb build/kernel.bin -ex 'target remote :1234' -ex 'break kernel_main' -ex continue
+gdb-multiarch build/x86_64/kernel.elf -ex 'target remote :1234' -ex 'break kernel_main' -ex continue
 ```
 
 ### Project layout
@@ -123,25 +133,36 @@ arch/x86_64/gdt.rs    GDT, TSS and the interrupt stacks
 arch/x86_64/idt.rs    IDT, entry stubs, dispatcher and register dump
 arch/x86_64/pic.rs    8259A pair: remapped off the exception vectors, masks, EOI
 arch/x86_64/pit.rs    8254 timer: 100 Hz on IRQ 0, 64-bit tick counter
+arch/x86_64/paging.rs What the bits of a page table entry mean
+arch/x86_64/probe.rs  Touches an address to see whether it faults, for the self tests
 arch/x86_64/tests.rs  Self tests that read the machine state back from the CPU
+arch/aarch64/boot.s   Image header, descent from EL2, boot page tables, MMU on
+arch/aarch64/vectors.s Exception vectors, with a check that there is stack left
+arch/aarch64/exception.rs Dispatcher and register dump
+arch/aarch64/gic.rs   GICv3 interrupt controller
+arch/aarch64/timer.rs Generic timer: 100 Hz
+arch/aarch64/serial.rs PL011 serial port driver
+arch/*/config.mk      What the build does differently on each machine
 kernel/main.rs        Root of the crate and kernel_main, the generic entry point
 kernel/console.rs     Formatted output, colours, output channels
 kernel/panic.rs       The last words of a kernel that cannot go on
 kernel/ktest.rs       Boot-time self-test runner
 kernel/version.rs     Name and version
-kernel/multiboot.rs   Memory map parser: untrusted input, every length checked
+kernel/multiboot.rs   Memory map of a PC: untrusted input, every length checked
+kernel/fdt.rs         Device tree of an ARM machine: untrusted input as well
 kernel/mm/pmm.rs      Physical memory manager: a bitmap, one bit per 4 KiB frame
-kernel/mm/pmm_test.rs Self tests for the allocator and for malformed maps
+kernel/mm/paging.rs   Page tables, common to the two machines
+kernel/**/*_test.rs   Self tests, broken maps and forbidden accesses included
 easter-egg/           The first C files of the kernel, as they were written
 grub.cfg              GRUB menu entry to boot the kernel
-Makefile              Build, ISO generation and QEMU launch
+Makefile              Build and QEMU launch
 docker/               Toolchain image
 ```
 
-`kernel/` is machine-independent; `arch/x86_64/` is everything specific to the
+`kernel/` is machine-independent; `arch/<arch>/` is everything specific to a
 machine. The submodules of the machine layer are private Rust modules, so the
 rest of the crate cannot reach a port or a descriptor by mistake. This is the
-seam that keeps future ports (ARM, RISC-V) tractable.
+seam that made the ARM port cheap, and will do the same for RISC-V.
 
 ### Why these choices
 
@@ -158,7 +179,7 @@ weeks before touching the kernel. GRUB loads the kernel, switches to protected
 mode and hands over the memory map. A custom bootloader stays a possible
 separate project.
 
-**Loaded at 1 MiB, run in the upper half.** Below that mark memory is taken by
+**Loaded at 1 MiB, run in the upper half.** On a PC, below that mark memory is taken by
 legacy structures: BIOS interrupt vectors, the BIOS data area, video buffers,
 ROMs. 1 MiB is the first genuinely free address. The kernel is linked at
 `0xFFFFFFFF80000000`, which leaves the lower half of the address space to
@@ -198,48 +219,54 @@ bug di memoria. È in **pre-alpha** (versione 0.3.0, "Leonardo"): non è ancora
 utilizzabile per lavoro vero.
 
 Non usa alcuna libreria standard: il codice gira *freestanding*, senza nessun
-sistema operativo sotto. Il boot avviene tramite GRUB e lo standard Multiboot:
-GRUB consegna la macchina in protected mode a 32 bit e il kernel passa da sé in
-long mode a 64 bit.
+sistema operativo sotto. Su x86-64 si avvia con GRUB e lo standard Multiboot, su
+ARM con il protocollo di boot di Linux, che QEMU e U-Boot conoscono; in entrambi i
+casi porta da sé la macchina nella modalità a 64 bit che gli serve.
 
 Il codice è diviso fin da subito tra la parte indipendente dall'architettura
-(`kernel/`) e quella specifica della macchina (`arch/<arch>/`), così che
-aggiungere in futuro ARM o RISC-V non significhi riscrivere tutto. Il
-precedente port a 32 bit (i686) è stato rimosso e resta nella storia di git.
+(`kernel/`) e quella specifica della macchina (`arch/<arch>/`): il gestore della
+memoria, page table comprese, è lo stesso sulle due macchine. Il precedente port a
+32 bit (i686) è stato rimosso e resta nella storia di git.
 
 ### Stato
 
-Il kernel gira in modalità a 64 bit nella metà alta dello spazio di indirizzi.
-La memoria fisica fino a 4 GiB è mappata anche a `0xFFFF800000000000`, mai
-eseguibile, e la mappa identità non c'è più: un puntatore nullo è un page
-fault. Installa la propria GDT e la propria IDT, trasforma un'eccezione non
-gestita in un dump dei registri e un arresto (double fault, NMI e machine check
-hanno uno stack proprio), e tiene il tempo sull'8254 a 100 Hz. Legge la memory
-map fornita da GRUB e assegna la memoria fisica a frame da 4 KiB, singoli o
-contigui. A ogni avvio gira una suite di self test che chiede all'hardware cosa
-ha caricato davvero.
+Il kernel gira nella metà alta di uno spazio di indirizzi a 64 bit, su page table
+proprie in cui nessuna pagina è insieme scrivibile ed eseguibile. Un puntatore
+nullo o uno stack esaurito sono un fault, e un fault non gestito è un dump dei
+registri e un arresto. Assegna tutta la RAM che la macchina dichiara, a frame da
+4 KiB singoli o contigui, e tiene il tempo a 100 Hz. A ogni avvio gira una suite
+di self test che chiede all'hardware cosa ha caricato davvero, e prova ciò che non
+deve funzionare.
 
-Per ora vengono usati solo i primi 4 GiB di RAM (il resto è ignorato finché non
-arriva il paging completo), e l'immagine del kernel non è ancora protetta in
-scrittura: il W^X arriva con le nuove page table.
+|                | x86-64                         | ARMv8-A (aarch64)                  |
+| -------------- | ------------------------------ | ---------------------------------- |
+| Boot           | GRUB, Multiboot                | protocollo di Linux, da EL1 o EL2  |
+| Memory map     | da Multiboot                   | dal device tree                    |
+| Interrupt      | 8259A                          | GICv3                              |
+| Timer          | 8254                           | timer generico                     |
+| Output         | testo VGA, COM1                | PL011                              |
+| Provato su     | QEMU                           | QEMU `virt`                        |
+
+Nessuno dei due è ancora stato provato su hardware vero.
 
 - [x] **Fase 0** — ambiente di sviluppo (toolchain cross-compilata)
 - [x] **Fase 1** — boot via GRUB/Multiboot, output VGA e seriale
 - [x] **Fase 2** — GDT e TSS (segmentazione)
 - [ ] **Fase 3** — IDT, eccezioni e interrupt hardware (timer fatto, poi la tastiera)
-- [ ] **Fase 4** — gestione della memoria (PMM fatto; poi il paging a 4 livelli con W^X, quindi l'heap)
+- [ ] **Fase 4** — gestione della memoria (allocatore fisico e paging con W^X fatti; poi l'heap)
 - [ ] **Fase 5** — multitasking
 - [ ] **Fase 6** — driver e filesystem
 
 ### Requisiti
 
-Il kernel richiede una **CPU x86-64 con supporto no-execute**; su qualunque
-altra il boot si ferma con un messaggio.
+Su PC il kernel richiede una **CPU x86-64 con supporto no-execute**; su una più
+vecchia il boot si ferma con un messaggio. Su ARM servono una CPU a 64 bit, un
+GICv3 e una porta seriale PL011.
 
 Per compilarlo, l'unico requisito sulla macchina host è **Docker**: il progetto
-include un'immagine con tutta la toolchain, cioè `rustc` 1.101.0 (target
-`x86_64-unknown-none`) con il suo linker, GNU binutils, GNU Make, GDB, QEMU e
-GRUB con `xorriso` per generare le ISO avviabili.
+include un'immagine con tutta la toolchain, cioè `rustc` 1.101.0 con il
+suo linker, GNU binutils, GNU Make, GDB, QEMU per entrambe le macchine, e GRUB con
+`xorriso` per generare le ISO avviabili.
 
 > **Nota per Apple Silicon (e altre macchine ARM)**
 > L'immagine è forzata a `linux/amd64` perché `grub-pc-bin`, che contiene le
@@ -259,9 +286,15 @@ il progetto montato in `/kernel`, costruendo l'immagine al primo avvio:
 Da lì in poi, dentro il container:
 
 ```sh
-make            # compila il kernel in build/kernel.bin
-make iso        # genera l'immagine avviabile build/k-ernel.iso
+make            # compila il kernel in build/x86_64/kernel.elf
+make image      # genera ciò che la macchina avvia: qui build/x86_64/k-ernel.iso
 make run        # avvia il kernel in QEMU
+```
+
+Tutto vale per x86-64 se non si dice altro. Per ARM si aggiunge `ARCH=aarch64`:
+
+```sh
+make ARCH=aarch64 run
 ```
 
 Le modifiche ai file fatte dall'editor sulla macchina host sono visibili subito
@@ -272,9 +305,8 @@ nel container: non serve ricostruire l'immagine né riaprire la shell.
 | Comando        | Cosa fa                                                        |
 | -------------- | -------------------------------------------------------------- |
 | `make run`     | Avvia QEMU senza finestra grafica; l'output della porta seriale arriva direttamente nel terminale. |
-| `make run-vga` | Mostra il vero schermo VGA renderizzato nel terminale; la seriale finisce in `build/serial.log`. |
+| `make run-vga` | Mostra il vero schermo VGA renderizzato nel terminale; la seriale finisce in `build/x86_64/serial.log`. Solo x86-64. |
 | `make debug`   | Avvia QEMU in pausa, in attesa di GDB sulla porta 1234.        |
-| `make check`   | Verifica che il binario contenga un header Multiboot valido.   |
 | `make clean`   | Rimuove tutti gli artefatti di build.                          |
 
 Per uscire da QEMU: `Ctrl-C`.
@@ -291,7 +323,7 @@ Avvia `make debug` in un terminale, poi apri una seconda shell nel container
 (`docker exec -it <container> bash`) e collegati:
 
 ```sh
-gdb build/kernel.bin -ex 'target remote :1234' -ex 'break kernel_main' -ex continue
+gdb-multiarch build/x86_64/kernel.elf -ex 'target remote :1234' -ex 'break kernel_main' -ex continue
 ```
 
 ### Struttura del progetto
@@ -307,26 +339,37 @@ arch/x86_64/gdt.rs    GDT, TSS e gli stack di interrupt
 arch/x86_64/idt.rs    IDT, stub di ingresso, dispatcher e dump dei registri
 arch/x86_64/pic.rs    Coppia 8259A: rimappata fuori dai vettori delle eccezioni, maschere, EOI
 arch/x86_64/pit.rs    Timer 8254: 100 Hz su IRQ 0, contatore di tick a 64 bit
+arch/x86_64/paging.rs Che cosa significano i bit di una voce delle page table
+arch/x86_64/probe.rs  Tocca un indirizzo per vedere se dà un fault, per i self test
 arch/x86_64/tests.rs  Self test che rileggono dalla CPU lo stato della macchina
+arch/aarch64/boot.s   Header dell'immagine, discesa da EL2, page table di boot, MMU
+arch/aarch64/vectors.s Vettori delle eccezioni, con il controllo che resti stack
+arch/aarch64/exception.rs Dispatcher e dump dei registri
+arch/aarch64/gic.rs   Controllore degli interrupt GICv3
+arch/aarch64/timer.rs Timer generico: 100 Hz
+arch/aarch64/serial.rs Driver della porta seriale PL011
+arch/*/config.mk      Che cosa cambia nella build da una macchina all'altra
 kernel/main.rs        Radice del crate e kernel_main, il punto d'ingresso generico
 kernel/console.rs     Output formattato, colori, canali di output
 kernel/panic.rs       Le ultime parole di un kernel che non può continuare
 kernel/ktest.rs       Esecuzione dei self test al boot
 kernel/version.rs     Nome e versione
-kernel/multiboot.rs   Parser della memory map: input non fidato, ogni lunghezza verificata
+kernel/multiboot.rs   Memory map di un PC: input non fidato, ogni lunghezza verificata
+kernel/fdt.rs         Device tree di una macchina ARM: anche questo non fidato
 kernel/mm/pmm.rs      Gestore della memoria fisica: una bitmap, un bit per frame da 4 KiB
-kernel/mm/pmm_test.rs Self test dell'allocatore e delle mappe malformate
+kernel/mm/paging.rs   Page table, comuni alle due macchine
+kernel/**/*_test.rs   Self test, comprese mappe malformate e accessi vietati
 easter-egg/           I primi file C del kernel, così come furono scritti
 grub.cfg              Voce di menu di GRUB per avviare il kernel
-Makefile              Build, generazione della ISO e avvio di QEMU
+Makefile              Build e avvio di QEMU
 docker/               Immagine con la toolchain
 ```
 
-`kernel/` è indipendente dalla macchina; `arch/x86_64/` è tutto ciò che è
-specifico della macchina. I sottomoduli del livello macchina sono moduli Rust
+`kernel/` è indipendente dalla macchina; `arch/<arch>/` è tutto ciò che è
+specifico di una macchina. I sottomoduli del livello macchina sono moduli Rust
 privati, quindi il resto del crate non può raggiungere una porta o un
-descrittore per sbaglio. È questa la cucitura che tiene gestibili i port futuri
-(ARM, RISC-V).
+descrittore per sbaglio. È questa la cucitura che ha reso economico il port
+per ARM, e farà lo stesso per RISC-V.
 
 ### Perché queste scelte
 
@@ -343,7 +386,7 @@ settimane prima ancora di toccare il kernel. GRUB carica il kernel, lo mette in
 protected mode e gli passa la memory map. Un bootloader custom resta un
 possibile progetto separato.
 
-**Caricato a 1 MiB, eseguito nella metà alta.** Sotto quella soglia la memoria
+**Caricato a 1 MiB, eseguito nella metà alta.** Su un PC, sotto quella soglia la memoria
 è occupata da strutture legacy: vettori di interrupt del BIOS, area dati BIOS,
 buffer video, ROM. 1 MiB è il primo indirizzo davvero libero. Il kernel è
 linkato a `0xFFFFFFFF80000000`, così la metà bassa dello spazio di indirizzi

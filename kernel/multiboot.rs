@@ -5,7 +5,7 @@
 
 use core::ops::Range;
 
-use crate::arch;
+use crate::mm::{Region, paging::phys_to_virt};
 
 /// `flags` bit 6: mmap_length and mmap_addr are valid.
 const FLAG_MMAP: u32 = 1 << 6;
@@ -13,13 +13,6 @@ const FLAG_MMAP: u32 = 1 << 6;
 const TYPE_AVAILABLE: u32 = 1;
 /// Real maps are a few hundred bytes. Past this it is garbage, not a map.
 const MAX_MAP_BYTES: usize = 64 * 1024;
-
-#[derive(Clone, Copy, PartialEq)]
-pub struct Region {
-    pub base: u64,
-    pub len: u64,
-    pub available: bool,
-}
 
 /// Walks the map. Yields `Err` once, then stops, at the first record that does
 /// not fit in the buffer.
@@ -41,7 +34,7 @@ impl<'a> MemoryMap<'a> {
         if info == 0 || !info.is_multiple_of(4) {
             return None;
         }
-        let info = arch::phys_to_virt(info, 52)? as *const u32;
+        let info = phys_to_virt(info, 52)? as *const u32;
         // Offsets 0, 44 and 48 of the Multiboot 1 information structure.
         // SAFETY: the caller vouches for the pointer; flags is always present,
         // the other two are read only once it says they are.
@@ -54,7 +47,7 @@ impl<'a> MemoryMap<'a> {
         if addr == 0 || len == 0 || len > MAX_MAP_BYTES {
             return None;
         }
-        let map = arch::phys_to_virt(addr, len as u64)?;
+        let map = phys_to_virt(addr, len as u64)?;
         // SAFETY: bounded and mapped; u8 has no alignment.
         let map = MemoryMap(unsafe { core::slice::from_raw_parts(map, len) });
         Some((map, addr..addr + len as u64))

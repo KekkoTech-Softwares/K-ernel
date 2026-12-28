@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+//
+// mod.rs — ARMv8-A, 64 bit: what the rest of the kernel may ask of this machine.
+//
+// The same `pub` items as arch/x86_64/mod.rs. The machine is described by the
+// device tree the bootloader hands over, so the only thing taken for granted is
+// what an ARM server has: a PL011 serial port, a GICv3 and the generic timer.
+
+use core::arch::{asm, global_asm};
+use core::ops::Range;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+#[path = "paging.rs"]
+pub mod entry;
+mod exception;
+mod gic;
+pub mod probe;
+mod serial;
+mod tests;
+mod timer;
+
+use crate::fdt::Fdt;
+use crate::ktest::Suite;
+use crate::mm::RegionMap;
+use crate::mm::paging::phys_to_virt;
+
+pub use entry::phys_limit;
+pub use serial::put as serial_put;
+pub use timer::{init as timer_init, ticks as timer_ticks};
+
+global_asm!(include_str!("boot.s"));
+
+pub const TESTS: &[Suite] = &[
+    ("cpu", tests::cpu),
+    ("vectors", tests::vectors),
+    ("gic", tests::gic),
+    ("timer", tests::timer),
+];
+
+/// boot.s maps the first 512 GiB, as device memory.
+pub const BOOT_MAPPED: u64 = 512 << 30;
+/// Nothing: what is not RAM is mapped only if devices() names it.
+pub const ALWAYS_MAPPED: u64 = 0;
+
+const PAGE: u64 = 4096;
+
+static LOAD_ADDRESS: AtomicU64 = AtomicU64::new(0);
+
+/// Start of the registers of each device, once init() has found them.
+static UART: AtomicU64 = AtomicU64::new(0);
+static DISTRIBUTOR: AtomicU64 = AtomicU64::new(0);
+static REDISTRIBUTOR: AtomicU64 = AtomicU64::new(0);
+
+unsafe extern "C" {
+    static boot_stack_guard: u8;
+}
+
+/// The page below each of the kernel's stacks.
+pub fn stack_guards() -> [u64; 1] {
+    [(&raw const boot_stack_guard) as u64]
+}
+
+/// Where the bootloader put the image.
+pub fn load_address() -> u64 {
+    LOAD_ADDRESS.load(Ordering::Relaxed)
+}
+
+/// To call on memory that is reached through the tables of boot.s, before using
+/// it. They go around the caches, where the firmware may have left newer data, or
+/// older data to be written back over ours. Once out, nothing gets in again until
+/// paging::init(): no other mapping reaches that memory.
+pub fn flush_cache(at: *const u8, len: u64) {
+    // ponytail: 32 bytes at a time, the smallest line there is around. Ask
+    // CTR_EL0 if it ever shows in the boot time.
+    for line in (at as u64 & !31..at as u64 + len).step_by(32) {
+        // SAFETY: cleaning loses nothing.
+        unsafe { asm!("dc civac, {}", in(reg) line, options(nostack, preserves_flags)) }
+    }
+    // SAFETY: a barrier.
+    unsafe { asm!("dsb sy", options(nostack, preserves_flags)) }
+}
+
+pub fn devices() -> [Range<u64>; 3] {
+    let at = |base: &AtomicU64, size| {
+        let base = base.load(Ordering::Relaxed);
+        base..base + size
+    };
+    [at(&UART, PAGE), at(&DISTRIBUTOR, 0x1_0000), at(&REDISTRIBUTOR, gic::REDISTRIBUTOR_SIZE)]
+}
+
+/// No screen: there is no such thing every ARM machine has.
+pub fn screen_put(_c: u8) {}
+pub fn screen_color(_color: u8) {}
+
+/// Once, first thing: the console works from here on, and whatever goes wrong
+/// before it does so in silence. Returns the memory map, and the physical range
+/// it is in.
+///
+/// # Safety
+/// The arguments are the ones boot.s gave to kernel_main().
+pub unsafe fn init(device_tree: u64, load_address: u64) -> (impl RegionMap, Range<u64>) {
+    exception::init();
+    LOAD_ADDRESS.store(load_address, Ordering::Relaxed);
+
+    let at = phys_to_virt(device_tree, 2 << 20).expect("device tree out of reach");
+    flush_cache(at, 2 << 20);
+    // SAFETY: from the bootloader; the first 512 GiB are mapped.
+    let (tree, size) = unsafe { Fdt::from_ptr(at) }.expect("no device tree");
+
+    // The registers must sit on a page of their own, or mapping them would map
+    // something else too.
+    let registers = |name: &str, index: usize, len: u64| {
+        let range = tree.device(name).and_then(|mut r| r.nth(index)).and_then(Result::ok);
+        range.filter(|r| r.start.is_multiple_of(PAGE) && r.end - r.start >= len).map(|r| r.start)
+    };
+    let mapped = |phys: u64, len| phys_to_virt(phys, len).expect("device out of reach").cast();
+
+    let uart = registers("arm,pl011", 0, PAGE).expect("no PL011 serial port");
+    UART.store(uart, Ordering::Relaxed);
+    // SAFETY: mapped as device memory by boot.s, and then by paging::init().
+    unsafe { serial::init(mapped(uart, PAGE)) };
+
+    let distributor = registers("arm,gic-v3", 0, 0x1_0000).expect("no GICv3");
+    let redistributor =
+        registers("arm,gic-v3", 1, gic::REDISTRIBUTOR_SIZE).expect("no GICv3 redistributor");
+    DISTRIBUTOR.store(distributor, Ordering::Relaxed);
+    REDISTRIBUTOR.store(redistributor, Ordering::Relaxed);
+    // SAFETY: as above.
+    unsafe {
+        gic::init(
+            mapped(distributor, 0x1_0000),
+            mapped(redistributor, gic::REDISTRIBUTOR_SIZE),
+        );
+    }
+
+    (tree.regions(), device_tree..device_tree + size as u64)
+}
+
+// None of these says nomem: that is what keeps the compiler from moving a memory
+// access across them.
+pub fn irq_enable() {
+    // SAFETY: init() installed the vectors. SError too: an error of the hardware
+    // is better known than ignored.
+    unsafe { asm!("msr daifclr, #6", options(nostack)) }
+}
+
+pub fn irq_disable() {
+    // SAFETY: only makes the CPU deafer.
+    unsafe { asm!("msr daifset, #2", options(nostack)) }
+}
+
+/// Interrupts off, and whether they were on: for irq_restore().
+pub fn irq_save() -> bool {
+    let daif: u64;
+    // SAFETY: as irq_disable().
+    unsafe { asm!("mrs {}, daif", "msr daifset, #2", out(reg) daif, options(nostack)) }
+    daif & 1 << 7 == 0
+}
+
+pub fn irq_restore(were_on: bool) {
+    if were_on {
+        irq_enable();
+    }
+}
+
+/// Stops the CPU until the next interrupt. With interrupts off it can also wake
+/// up for nothing: callers loop.
+pub fn halt() {
+    // SAFETY: touches nothing.
+    unsafe { asm!("dsb sy", "wfi", options(nostack)) }
+}

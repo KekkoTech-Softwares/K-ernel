@@ -9,7 +9,7 @@
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use crate::console::{self, kerr, kinfo, kprint};
-use crate::{arch, mm};
+use crate::{arch, fdt_test, mm};
 
 pub type Suite = (&'static str, fn());
 
@@ -41,9 +41,8 @@ fn totals() -> (u32, u32) {
 /// Details on the serial port only, the verdict on every channel.
 pub fn run() {
     let before = console::set_channels(console::SERIAL);
-    // Easter egg, and the reason why this file exists: NCIS, Gibbs' rule number 3.
-    kprint!("\n---- self tests (rule 3: don't believe what you're told, double-check) ----\n");
-    for (name, suite) in arch::TESTS.iter().chain(mm::TESTS) {
+    kprint!("\n---- self tests ----\n");
+    for (name, suite) in arch::TESTS.iter().chain(mm::TESTS).chain(&[("fdt", fdt_test::run as fn())]) {
         let (checks, failed) = totals();
         kprint!("{name:<10}");
         suite();
@@ -54,8 +53,14 @@ pub fn run() {
     console::set_channels(console::ALL);
     match totals() {
         (0, _) => kerr!("no self test ran\n"),
-        (checks, 0) => kinfo!("all {checks} checks passed ;-)\n"),
-        (checks, failed) => kerr!("{failed} of {checks} checks FAILED :-(\n"),
+        (checks, 0) => {
+            kinfo!("all {checks} checks passed ;-)\n");
+            kinfo!("Gibbs' rule 3, don't believe what you're told: double-checked\n");
+        }
+        (checks, failed) => {
+            kerr!("{failed} of {checks} checks FAILED :-(\n");
+            kerr!("the Commissioner will hear about this at Sunday dinner\n");
+        }
     }
     console::set_channels(before);
 }

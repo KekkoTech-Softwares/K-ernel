@@ -3,7 +3,8 @@
 //
 // main.rs — root of the kernel, and the first Rust code that runs.
 //
-// boot.s calls kernel_main() in 64-bit mode, with paging on and interrupts off.
+// boot.s calls kernel_main() in the upper half of a 64-bit address space, with
+// paging on and interrupts off.
 // There is nothing underneath: no libc, no allocator, no operating system.
 //
 // `unsafe` is confined to the edges (registers, ports, what the bootloader left
@@ -17,9 +18,17 @@ use core::cell::UnsafeCell;
 #[cfg(target_arch = "x86_64")]
 #[path = "../arch/x86_64/mod.rs"]
 mod arch;
+#[cfg(target_arch = "aarch64")]
+#[path = "../arch/aarch64/mod.rs"]
+mod arch;
 mod console;
+// One of the two boot formats is only here for its tests, on each machine.
+#[cfg_attr(target_arch = "x86_64", allow(dead_code))]
+mod fdt;
+mod fdt_test;
 mod ktest;
 mod mm;
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 mod multiboot;
 mod panic;
 mod version;
@@ -27,41 +36,38 @@ mod version;
 use console::{Color, kinfo, kprint};
 use mm::pmm;
 
-/// What a Multiboot bootloader leaves in eax. Not the header magic (0x1BADB002)
-/// it looks for inside the kernel.
-const BOOTLOADER_MAGIC: u32 = 0x2BAD_B002;
-
 /// 100 ticks a second, 10 ms each: fine enough for timeouts and scheduling,
 /// coarse enough to cost nothing. A policy, so it is here and not in the driver.
 const TIMER_HZ: u32 = 100;
 
 #[unsafe(no_mangle)]
-extern "C" fn kernel_main(magic: u32, mb_info: u64) -> ! {
-    arch::init();
+extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
+    // SAFETY: what boot.s passed on.
+    let (map, map_bytes) = unsafe { arch::init(boot0, boot1) };
     // Started now, with interrupts still off: nothing is delivered until
     // irq_enable(), so no self test has to survive a tick in the middle of it.
     arch::timer_init(TIMER_HZ);
-
-    // The magic is the gate on everything mb_info points to: without it that
-    // address is just whatever was left in a register.
-    assert!(magic == BOOTLOADER_MAGIC, "not booted through Multiboot: magic {magic:#010x}");
-    // SAFETY: the magic is right.
-    unsafe { mm::init(mb_info) };
+    // SAFETY: the map the bootloader left, for a kernel that is alone.
+    unsafe { mm::init(map, map_bytes) };
 
     kinfo!("{} is starting...\n", version::NAME);
     kprint!("\n");
     console::colored(Color::LightCyan, format_args!("{} v{}\n", version::NAME, version::VERSION));
     kprint!("{}\n{}\n\n", version::COPYRIGHT, version::LICENSE);
+    // A kernel can have favourite shows and games. More of this below, in ktest.rs
+    // and, for those who get that far, in panic.rs.
+    kprint!("Welcome to Leonida. Leonardo got here before GTA VI.\n\n");
 
     // The details go to the serial port only, the verdict everywhere.
     kinfo!("{} self-test is starting...\n", version::NAME);
     ktest::run();
 
-    kprint!("\n\nBooted through GRUB/Multiboot.\n\n");
+    kprint!("\n");
     kinfo!("memory: {} KiB free\n", pmm::free_frames() as u64 * pmm::FRAME_SIZE / 1024);
 
     arch::irq_enable();
-    kinfo!("interrupts enabled, timer at {TIMER_HZ} Hz\n");
+    kprint!("         \"I have a plan. We just need more memory.\" -- Dutch, probably\n");
+    kinfo!("interrupts enabled, timer at {TIMER_HZ} Hz: wheels up in 30\n");
 
     // Seen beating once, or "the timer is installed" is a claim nobody checked:
     // a line left masked or a gate pointing elsewhere stops the boot here. The
@@ -72,6 +78,7 @@ extern "C" fn kernel_main(magic: u32, mb_info: u64) -> ! {
         arch::halt();
     }
     kinfo!("timer is ticking: {start} -> {}\n", arch::timer_ticks());
+    kinfo!("7-Adam-15, show this kernel on duty\n");
 
     loop {
         arch::halt();

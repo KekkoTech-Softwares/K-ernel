@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+//
+// paging.rs — the kernel's own page tables, which replace the ones of boot.s.
+//
+// Two mappings and nothing else: the kernel image, each section with the
+// permissions it needs, and physical memory at DIRECT_MAP. No page is ever
+// writable and executable at once, whichever address it is reached from, and
+// none of this can be seen by user programs.
+//
+// x86-64 and ARMv8 agree on the shape: four levels of 512 entries, 4 KiB pages,
+// 48-bit addresses. What the bits of an entry mean is in arch/*/paging.rs.
+
+use core::ops::Range;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+use super::{RegionMap, pmm};
+use crate::arch::{self, entry};
+
+/// Where the kernel image is linked. Same value as in the linker scripts.
+pub const KERNEL_BASE: u64 = 0xFFFF_FFFF_8000_0000;
+/// Where physical memory is mapped.
+pub const DIRECT_MAP: u64 = 0xFFFF_8000_0000_0000;
+/// How much of it: what boot.s mapped, until init().
+static DIRECT_MAP_SIZE: AtomicU64 = AtomicU64::new(arch::BOOT_MAPPED);
+
+const PAGE: u64 = 4096;
+const HUGE_PAGE: u64 = 2 << 20;
+
+type Table = [u64; 512];
+
+/// What a mapping is for, hence what it allows.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Access {
+    Code,
+    ReadOnly,
+    Data,
+    /// Registers: no caching, no speculation.
+    Device,
+}
+
+/// What an entry of a table turns out to be.
+pub enum Entry {
+    Absent,
+    Table(u64),
+    Page { write: bool, execute: bool, user: bool },
+}
+
+/// Why touching an address failed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fault {
+    Missing,
+    Denied,
+}
+
+unsafe extern "C" {
+    // Not variables: the linker script gives these names an address.
+    static kernel_start: u8;
+    static kernel_end: u8;
+    static text_start: u8;
+    static rodata_start: u8;
+    static data_start: u8;
+}
+
+/// Where .text, .rodata and .data start, as the linker placed them.
+pub fn sections() -> (u64, u64, u64) {
+    (
+        (&raw const text_start) as u64,
+        (&raw const rodata_start) as u64,
+        (&raw const data_start) as u64,
+    )
+}
+
+/// The physical address of something inside the kernel image.
+fn image_phys(virt: u64) -> u64 {
+    virt - KERNEL_BASE + arch::load_address()
+}
+
+/// The physical range of the kernel image, .bss and boot stack included.
+pub fn kernel_image() -> Range<u64> {
+    image_phys((&raw const kernel_start) as u64)..image_phys((&raw const kernel_end) as u64)
+}
+
+/// The address to use to reach `len` bytes of physical memory, or None beyond
+/// the end of it. There are holes: only RAM and known devices are there.
+pub fn phys_to_virt(phys: u64, len: u64) -> Option<*mut u8> {
+    let mapped = DIRECT_MAP_SIZE.load(Ordering::Relaxed);
+    (phys.checked_add(len)? <= mapped).then_some((DIRECT_MAP + phys) as *mut u8)
+}
+
+fn table(phys: u64) -> *mut Table {
+    phys_to_virt(phys, PAGE).expect("paging: table out of reach").cast()
+}
+
+fn new_table() -> u64 {
+    let phys = pmm::alloc_contig(1, 1).expect("paging: no memory for the page tables");
+    arch::flush_cache(table(phys).cast(), PAGE);
+    // SAFETY: a whole frame, just allocated: nobody else has it.
+    unsafe { table(phys).write([0; 512]) }
+    phys
+}
+
+/// Maps one page, creating the tables on the way. Mapping something twice is a
+/// bug, and panics.
+fn map(root: u64, virt: u64, phys: u64, access: Access, huge: bool) {
+    let (size, last) = if huge { (HUGE_PAGE, 21) } else { (PAGE, 12) };
+    assert!(virt.is_multiple_of(size) && phys.is_multiple_of(size));
+    let mut current = root;
+    let mut shift = 39;
+    loop {
+        // SAFETY: `current` is a table of the tree being built, not yet in use
+        // by the CPU, and only this function touches it.
+        let slot = unsafe { &mut (*table(current))[(virt >> shift) as usize % 512] };
+        let last = shift == last;
+        current = match entry::decode(*slot, shift == 12) {
+            Entry::Absent if last => {
+                *slot = entry::page(phys, access, huge);
+                return;
+            }
+            Entry::Absent => {
+                let phys = new_table();
+                *slot = entry::table(phys);
+                phys
+            }
+            Entry::Table(phys) if !last => phys,
+            _ => panic!("paging: {virt:#x} is already mapped"),
+        };
+        shift -= 9;
+    }
+}
+
+fn overlap(a: &Range<u64>, b: &Range<u64>) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+/// Builds the tables and moves to them. Once, at boot, after the PMM: `ram_end`
+/// is where RAM ends.
+pub fn init(ram: impl RegionMap, ram_end: u64) {
+    let root = new_table();
+    let (text, rodata, data) = sections();
+    let end = (&raw const kernel_end) as u64;
+
+    // The image. The pages below the stacks stay out: running past the end of a
+    // stack has to fault, not to overwrite whatever comes before it.
+    let guards = arch::stack_guards();
+    for virt in (text..end).step_by(PAGE as usize) {
+        let access = match virt {
+            v if guards.contains(&v) => continue,
+            v if v < rodata => Access::Code,
+            v if v < data => Access::ReadOnly,
+            _ => Access::Data,
+        };
+        map(root, virt, image_phys(virt), access, false);
+    }
+
+    // RAM, and only RAM: the CPU may read ahead wherever memory is mapped, and
+    // there are places that do not like it. The code and the constants are in
+    // here too, and must not be writable by this road either.
+    // ponytail: 2 MiB pages also where the CPU could do 1 GiB. Fewer TLB misses
+    // with those; worth it when there is a load to measure.
+    let read_only = kernel_image().start..image_phys(data);
+    let regions = || ram.clone().flatten().map(|r| (r.base..r.base.saturating_add(r.len), r));
+    let is_ram = |p: &Range<u64>| {
+        p.end <= arch::ALWAYS_MAPPED
+            || regions().any(|(at, r)| r.available && at.start <= p.start && p.end <= at.end)
+                && !regions().any(|(at, r)| !r.available && overlap(&at, p))
+    };
+    let ram_end = ram_end.max(arch::ALWAYS_MAPPED).next_multiple_of(HUGE_PAGE);
+    for start in (0..ram_end).step_by(HUGE_PAGE as usize) {
+        let block = start..start + HUGE_PAGE;
+        if is_ram(&block) && !overlap(&block, &read_only) {
+            map(root, DIRECT_MAP + start, start, Access::Data, true);
+            continue;
+        }
+        if start >= arch::ALWAYS_MAPPED && !regions().any(|(at, _)| overlap(&at, &block)) {
+            continue; // nothing at all in there
+        }
+        for phys in block.step_by(PAGE as usize).filter(|&p| is_ram(&(p..p + PAGE))) {
+            let access = if read_only.contains(&phys) { Access::ReadOnly } else { Access::Data };
+            map(root, DIRECT_MAP + phys, phys, access, false);
+        }
+    }
+
+    let mut end = ram_end;
+    for device in arch::devices() {
+        for phys in device.clone().step_by(PAGE as usize) {
+            map(root, DIRECT_MAP + phys, phys, Access::Device, false);
+        }
+        end = end.max(device.end);
+    }
+
+    // SAFETY: the code running, its stack and its data keep their addresses.
+    unsafe { entry::activate(root) }
+    DIRECT_MAP_SIZE.store(end, Ordering::Relaxed);
+}
+
+/// Calls `f` for every page mapped by the tables the CPU is using.
+pub fn for_each_page(mut f: impl FnMut(Entry)) {
+    fn walk(phys: u64, level: u32, f: &mut dyn FnMut(Entry)) {
+        for i in 0..512 {
+            // SAFETY: a table in use, and nobody is changing it.
+            match entry::decode(unsafe { (*table(phys))[i] }, level == 1) {
+                Entry::Absent => {}
+                Entry::Table(next) => walk(next, level - 1, f),
+                page => f(page),
+            }
+        }
+    }
+    walk(entry::root(), 4, &mut f);
+}
