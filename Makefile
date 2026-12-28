@@ -47,6 +47,9 @@ SOURCES := $(shell find $(KERNEL_DIR) $(ARCH_DIR) -name '*.rs' -o -name '*.s')
 USER := $(BUILD)/user/hello $(BUILD)/user/trial
 $(KERNEL): export PROGRAMS := $(CURDIR)/$(BUILD)/user
 
+# A kernel that failed its check must not look ready the next time.
+.DELETE_ON_ERROR:
+
 .PHONY: all image run run-vga debug clean
 
 all: $(KERNEL)

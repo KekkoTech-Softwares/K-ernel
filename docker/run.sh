@@ -3,7 +3,7 @@
 # Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
 #
 # Builds the image if needed and opens a shell in the K-ernel toolchain
-# container. The project is mounted at /kernel inside the container, so edits
+# container, or runs there the command it is given: docker/run.sh make image. The project is mounted at /kernel inside the container, so edits
 # made from the host show up immediately in the build.
 set -euo pipefail
 
@@ -37,7 +37,12 @@ if ! docker info >/dev/null 2>&1; then
 fi
 
 docker build --platform linux/amd64 -t "${IMAGE_NAME}" "${PROJECT_ROOT}/docker"
-docker run --rm -it \
+# No terminal to give it when a script calls this one.
+TTY=()
+if [ -t 0 ] && [ -t 1 ]; then
+    TTY=(-t)
+fi
+docker run --rm -i ${TTY[@]+"${TTY[@]}"} \
     --platform linux/amd64 \
     -v "${PROJECT_ROOT}:/kernel" \
-    "${IMAGE_NAME}"
+    "${IMAGE_NAME}" "$@"
