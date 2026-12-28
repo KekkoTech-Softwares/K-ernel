@@ -17,6 +17,7 @@ mod exception;
 mod gic;
 pub mod probe;
 mod serial;
+mod switch;
 mod tests;
 mod timer;
 
@@ -28,6 +29,7 @@ use crate::mm::paging::phys_to_virt;
 
 pub use entry::phys_limit;
 pub use serial::put as serial_put;
+pub use switch::{prepare_stack, switch};
 pub use timer::{init as timer_init, ticks as timer_ticks};
 
 global_asm!(include_str!("boot.s"));
@@ -37,6 +39,7 @@ pub const TESTS: &[Suite] = &[
     ("vectors", tests::vectors),
     ("gic", tests::gic),
     ("timer", tests::timer),
+    ("switch", switch::test),
 ];
 
 /// boot.s maps the first 512 GiB, as device memory.
@@ -57,6 +60,12 @@ static REDISTRIBUTOR: AtomicU64 = AtomicU64::new(0);
 
 unsafe extern "C" {
     static boot_stack_guard: u8;
+    #[link_name = "boot_stack_top"]
+    static BOOT_STACK_TOP: u8;
+}
+
+pub fn boot_stack_top() -> u64 {
+    (&raw const BOOT_STACK_TOP) as u64
 }
 
 /// The page below each of the kernel's stacks.
@@ -146,12 +155,10 @@ pub unsafe fn init(device_tree: u64, load_address: u64) -> (impl RegionMap, Rang
 /// Whatever can be typed on: here, the serial port. After the self tests, which
 /// want no surprises.
 pub fn input_init() {
-    match UART_LINE.load(Ordering::Relaxed) {
-        0 => kerr!("the serial port has no interrupt: output only\n"),
-        line => {
-            serial::listen();
-            gic::enable_shared(line);
-        }
+    if gic::enable_shared(UART_LINE.load(Ordering::Relaxed)) {
+        serial::listen();
+    } else {
+        kerr!("the serial port has no interrupt: output only\n");
     }
 }
 
@@ -166,6 +173,22 @@ pub fn irq_enable() {
 pub fn irq_disable() {
     // SAFETY: only makes the CPU deafer.
     unsafe { asm!("msr daifset, #2", options(nostack)) }
+}
+
+/// The stack an exception from user mode would land on: the one in use.
+pub fn kernel_stack() -> u64 {
+    let sp: u64;
+    // SAFETY: only reads the register.
+    unsafe { asm!("mov {}, sp", out(reg) sp, options(nomem, nostack)) }
+    sp
+}
+
+/// Are interrupts on?
+pub fn irq_enabled() -> bool {
+    let daif: u64;
+    // SAFETY: only reads the register.
+    unsafe { asm!("mrs {}, daif", out(reg) daif, options(nostack)) }
+    daif & 1 << 7 == 0
 }
 
 /// Interrupts off, and whether they were on: for irq_restore().

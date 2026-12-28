@@ -14,6 +14,8 @@ pub const RET: [u8; 4] = [0xC3, 0, 0, 0];
 
 macro_rules! probe {
     ($insn:literal, $addr:expr) => {{
+        // Armed for one fault, ours: nobody else may run until it is over.
+        let irq = super::irq_save();
         // SAFETY: if it faults, isr_dispatch() resumes at 3; if it does not, a
         // write puts back the byte it read and a call lands on a ret.
         unsafe {
@@ -33,10 +35,12 @@ macro_rules! probe {
         }
         // Still armed: nothing happened. Bit 0: the page is there.
         let armed = idt::PROBE_RESUME.swap(0, Relaxed) != 0;
-        (!armed).then(|| match idt::PROBE_ERROR.load(Relaxed) & 1 {
+        let fault = (!armed).then(|| match idt::PROBE_ERROR.load(Relaxed) & 1 {
             0 => Fault::Missing,
             _ => Fault::Denied,
-        })
+        });
+        super::irq_restore(irq);
+        fault
     }};
 }
 

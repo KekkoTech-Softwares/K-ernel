@@ -98,12 +98,32 @@ unsafe extern "C" {
     static boot_stack_guard: u8;
 }
 
+pub fn boot_stack() -> u64 {
+    (&raw const boot_stack_top) as u64
+}
+
+/// Where the CPU starts pushing when an interrupt takes it out of ring 3: the stack
+/// of the task that is running, or two of them would share one.
+///
+/// # Safety
+/// Interrupts are off.
+pub unsafe fn set_kernel_stack(top: u64) {
+    // SAFETY: a field of a packed struct, that the CPU reads only on its way in.
+    unsafe { (&raw mut (*TSS.get()).rsp[0]).write_unaligned(top) }
+}
+
+/// The stack an exception from user mode would land on.
+pub fn kernel_stack() -> u64 {
+    // SAFETY: a field of a packed struct, read whole.
+    unsafe { (&raw const (*TSS.get()).rsp[0]).read_unaligned() }
+}
+
 pub fn init() {
     // SAFETY: boot, one CPU, interrupts off: nobody else looks at the tables.
     // The descriptors are valid before the instructions that load them.
     unsafe {
         let tss = &mut *TSS.get();
-        tss.rsp[0] = (&raw const boot_stack_top) as u64;
+        tss.rsp[0] = boot_stack();
         let stacks = STACKS.get() as u64;
         for i in 0..IST_STACKS {
             tss.ist[i] = stacks + ((i + 1) * size_of::<Stack>()) as u64; // they grow down

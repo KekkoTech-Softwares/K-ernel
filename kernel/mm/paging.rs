@@ -16,6 +16,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use super::{RegionMap, pmm};
 use crate::arch::{self, entry};
+use crate::lock::Lock;
 
 /// Where the kernel image is linked. Same value as in the linker scripts.
 pub const KERNEL_BASE: u64 = 0xFFFF_FFFF_8000_0000;
@@ -101,7 +102,7 @@ fn new_table() -> u64 {
     let phys = pmm::alloc_contig(1, 1).expect("paging: no memory for the page tables");
     arch::flush_cache(table(phys).cast(), PAGE);
     // SAFETY: a whole frame, just allocated: nobody else has it.
-    unsafe { table(phys).write([0; 512]) }
+    unsafe { table(phys).write_volatile([0; 512]) }
     phys
 }
 
@@ -113,18 +114,24 @@ fn map(root: u64, virt: u64, phys: u64, access: Access, huge: bool) {
     let mut current = root;
     let mut shift = 39;
     loop {
-        // SAFETY: `current` is a table of the tree being built, not yet in use
-        // by the CPU, and only this function touches it.
+        // SAFETY: a table of the kernel's. Only this function writes them, one call
+        // at a time: at boot there is nobody else, and then map_data() sees to it.
         let slot = unsafe { &mut (*table(current))[(virt >> shift) as usize % 512] };
         let last = shift == last;
         current = match entry::decode(*slot, shift == 12) {
             Entry::Absent if last => {
-                *slot = entry::page(phys, access, huge);
+                // SAFETY: a live reference. Volatile, here and below: the CPU reads
+                // these on its own, and the order matters to it.
+                unsafe { (slot as *mut u64).write_volatile(entry::page(phys, access, huge)) }
                 return;
             }
             Entry::Absent => {
                 let phys = new_table();
-                *slot = entry::table(phys);
+                // The CPU must see it empty before it sees it at all, or it would
+                // follow whatever the frame had in it.
+                entry::publish();
+                // SAFETY: as above.
+                unsafe { (slot as *mut u64).write_volatile(entry::table(phys)) }
                 phys
             }
             Entry::Table(phys) if !last => phys,
@@ -132,6 +139,13 @@ fn map(root: u64, virt: u64, phys: u64, access: Access, huge: bool) {
         };
         shift -= 9;
     }
+}
+
+/// Adds a page of data to the tables in use, where there is none.
+pub fn map_data(virt: u64, phys: u64) {
+    static ONE_AT_A_TIME: Lock<()> = Lock::new(());
+    ONE_AT_A_TIME.with(|_| map(entry::root(), virt, phys, Access::Data, false));
+    entry::publish();
 }
 
 fn overlap(a: &Range<u64>, b: &Range<u64>) -> bool {
@@ -199,7 +213,8 @@ pub fn init(ram: impl RegionMap, ram_end: u64) {
     DIRECT_MAP_SIZE.store(end, Ordering::Relaxed);
 }
 
-/// Calls `f` for every page mapped by the tables the CPU is using.
+/// Calls `f` for every page mapped by the tables the CPU is using. For the self
+/// tests at boot: once there are tasks, map_data() may be changing them.
 pub fn for_each_page(mut f: impl FnMut(Entry)) {
     fn walk(phys: u64, level: u32, f: &mut dyn FnMut(Entry)) {
         for i in 0..512 {

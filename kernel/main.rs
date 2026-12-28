@@ -35,6 +35,8 @@ mod mm;
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 mod multiboot;
 mod panic;
+mod task;
+mod task_test;
 mod version;
 
 use console::{Color, kinfo, kprint};
@@ -62,6 +64,8 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
     // The details go to the serial port only, the verdict everywhere.
     kinfo!("{} self-test is starting...\n", version::NAME);
     ktest::run();
+    kinfo!("Rule 3: don't believe what you're told. Double-checked.\n");
+    task::init();
 
     kprint!("\n");
     kinfo!("memory: {} KiB free\n", pmm::free_frames() as u64 * pmm::FRAME_SIZE / 1024);
@@ -79,6 +83,8 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
         arch::halt();
     }
     kinfo!("timer is ticking: {start} -> {}\n", arch::timer_ticks());
+    ktest::run_live();
+    kinfo!("several tasks at once, a turn each every tick\n");
     kinfo!("7-Adam-15, show this kernel on duty\n");
 
     kinfo!("the keyboard works, the shell does not exist yet: type away\n\n");
@@ -87,8 +93,9 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
         while let Some(byte) = input::read() {
             line.echo(byte);
         }
-        // A key pressed right here waits for the next tick, 10 ms at most.
-        arch::halt();
+        // ponytail: looks again at every tick, 10 ms. A task that sleeps until there
+        // is something to read, when more than one needs it.
+        task::sleep(1);
     }
 }
 

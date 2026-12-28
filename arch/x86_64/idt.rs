@@ -12,8 +12,8 @@ use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::gdt::{self, TablePointer};
-use super::pic;
-use crate::RacyCell;
+use super::{pic, pit};
+use crate::{RacyCell, task};
 use crate::console::{self, Color, kprint};
 
 pub const STUBS: usize = pic::VECTOR_BASE + pic::LINES;
@@ -237,7 +237,8 @@ fn fatal(f: &Frame, cr2: u64) -> ! {
     kprint!("r15={:016x} rip={:016x} cr2={cr2:016x}\n", f.r15, f.rip);
     kprint!("cs={:04x} ss={:04x} rflags={:08x} error={:x}\n", f.cs, f.ss, f.rflags, f.error);
     // A page fault that finds no stack to report itself on arrives as a #DF.
-    if matches!(f.vector, 8 | 14) && gdt::stack_guards().contains(&(cr2 & !0xFFF)) {
+    if matches!(f.vector, 8 | 14) && (gdt::stack_guards().contains(&(cr2 & !0xFFF)) || task::is_stack_guard(cr2))
+    {
         panic!("kernel stack overflow at {:#x}", f.rip);
     }
     panic!("unhandled exception {} ({name}) at {:#x}", f.vector, f.rip);
@@ -289,9 +290,13 @@ fn device(irq: usize) {
         }
     }
     pic::eoi(irq);
+    if irq == pit::IRQ {
+        task::tick(); // after the line above: it may come back much later
+    }
 }
 
-/// Gives a line its handler and opens it.
+/// Gives a line its handler and opens it. At boot: two tasks doing it at once would
+/// lose one of the changes to the mask.
 pub fn irq_register(irq: usize, handler: Handler) {
     // Closed first, reopened last: the handler is in place before it can run.
     pic::mask(irq); // panics if there is no such line

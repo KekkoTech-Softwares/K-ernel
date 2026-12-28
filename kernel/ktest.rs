@@ -9,10 +9,11 @@
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use crate::console::{self, kerr, kinfo, kprint};
-use crate::{arch, fdt_test, input, mm};
+use crate::{arch, fdt_test, input, mm, task_test};
 
 pub type Suite = (&'static str, fn());
 
+const LIVE: &[Suite] = &[("task", task_test::run)];
 const OTHERS: &[Suite] = &[("fdt", fdt_test::run), ("input", input::test)];
 
 static CHECKS: AtomicU32 = AtomicU32::new(0);
@@ -40,11 +41,21 @@ fn totals() -> (u32, u32) {
     (CHECKS.load(Relaxed), FAILED.load(Relaxed))
 }
 
-/// Details on the serial port only, the verdict on every channel.
+/// The ones that run at boot with interrupts off, and the ones that need them on.
 pub fn run() {
+    run_suites("self tests", arch::TESTS.iter().chain(mm::TESTS).chain(OTHERS));
+}
+
+pub fn run_live() {
+    run_suites("self tests, interrupts on", LIVE.iter());
+}
+
+/// Details on the serial port only, the verdict on every channel.
+fn run_suites(title: &str, suites: impl Iterator<Item = &'static Suite>) {
+    let start = totals();
     let before = console::set_channels(console::SERIAL);
-    kprint!("\n---- self tests ----\n");
-    for (name, suite) in arch::TESTS.iter().chain(mm::TESTS).chain(OTHERS) {
+    kprint!("\n---- {title} ----\n");
+    for (name, suite) in suites {
         let (checks, failed) = totals();
         kprint!("{name:<10}");
         suite();
@@ -53,12 +64,9 @@ pub fn run() {
     }
 
     console::set_channels(console::ALL);
-    match totals() {
+    match (totals().0 - start.0, totals().1 - start.1) {
         (0, _) => kerr!("no self test ran\n"),
-        (checks, 0) => {
-            kinfo!("all {checks} checks passed ;-)\n");
-            kinfo!("Rule 3: don't believe what you're told. Double-checked.\n");
-        }
+        (checks, 0) => kinfo!("all {checks} checks passed ;-)\n"),
         (checks, failed) => {
             kerr!("{failed} of {checks} checks FAILED :-(\n");
             kerr!("the Commissioner will hear about this\n");

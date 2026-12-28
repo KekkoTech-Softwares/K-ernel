@@ -54,6 +54,9 @@ pub fn decode(entry: u64, last: bool) -> Entry {
     }
 }
 
+/// After adding a page to tables in use. The CPU never remembers an absence.
+pub fn publish() {}
+
 /// # Safety
 /// The tables at `root` map the code that is running, its stack and its data
 /// where they are now.

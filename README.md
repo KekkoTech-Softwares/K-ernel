@@ -51,7 +51,7 @@ has been tried on real hardware from end to end yet.
 - [x] **Phase 2** — GDT and TSS (segmentation)
 - [x] **Phase 3** — exceptions and hardware interrupts, timer, keyboard
 - [ ] **Phase 4** — memory management (physical allocator, paging with W^X and heap done; page-fault handling next)
-- [ ] **Phase 5** — multitasking
+- [ ] **Phase 5** — multitasking (kernel tasks with preemption done; user mode next)
 - [ ] **Phase 6** — drivers and filesystem
 
 ### Requirements
@@ -171,6 +171,7 @@ kernel/mm/pmm.rs      Physical memory manager: a bitmap, one bit per 4 KiB frame
 kernel/mm/paging.rs   Page tables, common to the two machines
 kernel/mm/heap.rs     Dynamic memory, behind Box, Vec and the others
 kernel/lock.rs        Data shared with interrupt handlers
+kernel/task.rs        Kernel tasks and the scheduler: round robin, 10 ms each
 kernel/**/*_test.rs   Self tests, broken maps and forbidden accesses included
 easter-egg/           The first C files of the kernel, as they were written
 grub.cfg              GRUB menu entry to boot the kernel
@@ -275,7 +276,7 @@ macchine è ancora stata provata per intero su hardware vero.
 - [x] **Fase 2** — GDT e TSS (segmentazione)
 - [x] **Fase 3** — eccezioni e interrupt hardware, timer, tastiera
 - [ ] **Fase 4** — gestione della memoria (allocatore fisico, paging con W^X e heap fatti; poi la gestione dei page fault)
-- [ ] **Fase 5** — multitasking
+- [ ] **Fase 5** — multitasking (task del kernel con prelazione fatti; poi la modalità utente)
 - [ ] **Fase 6** — driver e filesystem
 
 ### Requisiti
@@ -396,6 +397,7 @@ kernel/mm/pmm.rs      Gestore della memoria fisica: una bitmap, un bit per frame
 kernel/mm/paging.rs   Page table, comuni alle due macchine
 kernel/mm/heap.rs     Memoria dinamica, dietro a Box, Vec e gli altri
 kernel/lock.rs        Dati condivisi con i gestori di interrupt
+kernel/task.rs        Task del kernel e scheduler: a turno, 10 ms ciascuno
 kernel/**/*_test.rs   Self test, comprese mappe malformate e accessi vietati
 easter-egg/           I primi file C del kernel, così come furono scritti
 grub.cfg              Voce di menu di GRUB per avviare il kernel

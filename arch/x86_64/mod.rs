@@ -20,6 +20,7 @@ mod pic;
 mod pit;
 pub mod probe;
 mod serial;
+mod switch;
 mod tests;
 mod vga;
 
@@ -28,9 +29,10 @@ use crate::mm::RegionMap;
 use crate::multiboot::MemoryMap;
 
 pub use entry::phys_limit;
-pub use gdt::stack_guards;
+pub use gdt::{boot_stack as boot_stack_top, kernel_stack, stack_guards};
 pub use pit::{init as timer_init, ticks as timer_ticks};
 pub use serial::put as serial_put;
+pub use switch::{prepare_stack, switch};
 pub use vga::{put as screen_put, set_color as screen_color};
 
 global_asm!(include_str!("boot.s"));
@@ -42,6 +44,7 @@ pub const TESTS: &[Suite] = &[
     ("idt", tests::idt),
     ("pit", tests::pit),
     ("keyboard", tests::keyboard),
+    ("switch", switch::test),
 ];
 
 /// boot.s maps the first 4 GiB.
@@ -104,6 +107,14 @@ pub fn irq_enable() {
 pub fn irq_disable() {
     // SAFETY: only makes the CPU deafer.
     unsafe { asm!("cli", options(nostack)) }
+}
+
+/// Are interrupts on?
+pub fn irq_enabled() -> bool {
+    let flags: u64;
+    // SAFETY: gives back the stack slot it uses.
+    unsafe { asm!("pushfq", "pop {}", out(reg) flags) }
+    flags & 1 << 9 != 0
 }
 
 /// Interrupts off, and whether they were on: for irq_restore().

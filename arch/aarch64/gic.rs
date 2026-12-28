@@ -10,6 +10,7 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use super::{serial, timer};
+use crate::task;
 
 /// Interrupt ids from here to 1023 mean "nothing to serve".
 const SPECIAL: u32 = 1020;
@@ -21,6 +22,7 @@ const GICD_IGROUPR: usize = 0x0080 / 4;
 const GICD_ISENABLER: usize = 0x0100 / 4;
 const GICD_ICENABLER: usize = 0x0180 / 4;
 const GICD_IPRIORITYR: usize = 0x0400;
+const GICD_ICFGR: usize = 0x0C00 / 4;
 const GICD_IROUTER: usize = 0x6000;
 const GICR_TYPER_HIGH: usize = 0x000C / 4;
 const GICR_WAKER: usize = 0x0014 / 4;
@@ -103,23 +105,30 @@ pub fn enable(line: u32) {
 }
 
 /// Opens the line of the serial port, one of those any CPU could serve.
-pub fn enable_shared(line: u32) {
+/// False if there is no such line: the number comes from the device tree.
+pub fn enable_shared(line: u32) -> bool {
     let distributor = DISTRIBUTOR.load(Ordering::Relaxed) as *mut u32;
     let (word, bit, line) = (line as usize / 32, 1 << (line % 32), line as usize);
     let mpidr: u64;
     // SAFETY: init() has run; every write concerns this line alone.
     unsafe {
         let lines = 32 * (1 + (distributor.add(GICD_TYPER).read_volatile() as usize & 0x1F));
-        assert!((32..lines.min(1020)).contains(&line), "gic: line {line} does not exist");
+        if !(32..lines.min(1020)).contains(&line) {
+            return false;
+        }
         SERIAL_LINE.store(line as u32, Ordering::Relaxed);
         asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nomem, nostack));
         let group = distributor.add(GICD_IGROUPR + word);
         group.write_volatile(group.read_volatile() | bit);
         distributor.cast::<u8>().add(GICD_IPRIORITYR + line).write_volatile(0xA0);
+        // By level, two bits a line: what is left in the FIFO asks again.
+        let config = distributor.add(GICD_ICFGR + line / 16);
+        config.write_volatile(config.read_volatile() & !(0b11 << (line % 16 * 2)));
         let router = distributor.cast::<u8>().add(GICD_IROUTER + 8 * line).cast::<u64>();
         router.write_volatile(mpidr & 0xFF_00FF_FFFF); // to this CPU
         distributor.add(GICD_ISENABLER + word).write_volatile(bit);
     }
+    true
 }
 
 /// The IRQ vector ends up here, with interrupts off.
@@ -136,4 +145,7 @@ pub fn dispatch() {
     }
     // SAFETY: ICC_EOIR1_EL1, with the id just acknowledged.
     unsafe { asm!("msr S3_0_C12_C12_1, {}", "isb", in(reg) id as u64, options(nostack)) }
+    if id == timer::LINE {
+        task::tick(); // after the line above: it may come back much later
+    }
 }

@@ -14,6 +14,8 @@ pub const RET: [u8; 4] = 0xD65F_03C0u32.to_le_bytes();
 
 macro_rules! probe {
     ($insn:literal, $addr:expr) => {{
+        // Armed for one fault, ours: nobody else may run until it is over.
+        let irq = super::irq_save();
         // SAFETY: if it faults, exception_dispatch() resumes at 3; if it does
         // not, a write puts back the byte it read and a call lands on a ret.
         unsafe {
@@ -30,11 +32,13 @@ macro_rules! probe {
         }
         // Still armed: nothing happened. Fault status 0b0011xx: permission.
         let armed = exception::PROBE_RESUME.swap(0, Relaxed) != 0;
-        (!armed).then(|| match exception::PROBE_ESR.load(Relaxed) >> 2 & 0xF {
+        let fault = (!armed).then(|| match exception::PROBE_ESR.load(Relaxed) >> 2 & 0xF {
             1 => Fault::Missing,
             3 => Fault::Denied,
             other => panic!("probe: fault status {other:#x}"),
-        })
+        });
+        super::irq_restore(irq);
+        fault
     }};
 }
 
