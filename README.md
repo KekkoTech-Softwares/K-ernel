@@ -3,6 +3,8 @@
 A 64-bit kernel for x86-64 and ARMv8 written from scratch, in Rust.
 Un kernel a 64 bit per x86-64 e ARMv8 scritto da zero, in Rust.
 
+**[kekko.tech/k-ernel](https://kekko.tech/k-ernel)**
+
 **[English](#english) · [Italiano](#italiano)**
 
 ---

@@ -38,6 +38,7 @@ fn panic(info: &PanicInfo) -> ! {
         if let Some(l) = info.location() {
             kprint!(" [{}:{}]", l.file(), l.line());
         }
+        kprint!("\n\nTell us about it: {}", crate::version::HOME);
         // After everything useful has been said. The line of the source picks
         // one, so the same error always gets the same.
         let line = info.location().map_or(0, |l| l.line() as usize);

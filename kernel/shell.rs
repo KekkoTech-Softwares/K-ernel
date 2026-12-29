@@ -73,7 +73,8 @@ fn parse(line: &str) -> (Option<&'static Command>, &str, &str) {
 fn help(_: &str) {
     let line = |c: &Command| format!("  {:<20}{}\n", c.names.join(", "), c.help);
     block("Commands", &COMMANDS.iter().map(line).collect::<String>());
-    kprint!("Tab goes through the pages: boot, self tests, system.\n\n");
+    kprint!("Tab goes through the pages: boot, self tests, system, settings.\n");
+    kprint!("More about it: {}\n\n", version::HOME);
 }
 
 /// A screen at a time.
