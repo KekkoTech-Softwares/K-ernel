@@ -32,7 +32,7 @@ pub struct ExFat {
     root: u32,
 }
 
-fn u64_at(b: &[u8], at: usize) -> u64 {
+pub fn u64_at(b: &[u8], at: usize) -> u64 {
     u32_at(b, at) as u64 | (u32_at(b, at + 4) as u64) << 32
 }
 
@@ -63,7 +63,7 @@ fn file(set: &[[u8; 32]]) -> Option<Entry> {
         is_directory: main[4] & 0x10 != 0,
         size,
         written,
-        first: u32_at(stream, 20),
+        first: u32_at(stream, 20) as u64,
         contiguous: stream[1] & 2 != 0,
     })
 }
@@ -119,7 +119,7 @@ impl Files for ExFat {
 
     /// Nobody says how long it is: it ends with its chain.
     fn root(&self) -> Entry {
-        Entry { is_directory: true, first: self.root, size: u64::MAX, ..Entry::default() }
+        Entry { is_directory: true, first: self.root as u64, size: u64::MAX, ..Entry::default() }
     }
 
     fn content(&self, file: &Entry, each: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Error> {
@@ -133,7 +133,7 @@ impl Files for ExFat {
         let mut left = directory.size.min(LARGEST);
         let mut in_circles = false;
         let mut set: Vec<[u8; 32]> = Vec::new();
-        self.clusters.follow(directory.first, directory.contiguous, &mut |piece| {
+        self.clusters.follow(directory.first as u32, directory.contiguous, &mut |piece| {
             if left == 0 {
                 // It was as long as it said, or it is longer than any can be.
                 in_circles = directory.size > LARGEST;

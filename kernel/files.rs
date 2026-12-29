@@ -16,6 +16,8 @@ pub enum Error {
     Disk(disk::Error),
     /// It contradicts itself.
     Broken,
+    /// It is fine, but nobody has taught us.
+    Unknown,
     NotFound,
     NotADirectory,
     IsADirectory,
@@ -27,6 +29,7 @@ impl fmt::Display for Error {
             Error::Disk(disk::Error::Silent) => "the disk does not answer",
             Error::Disk(_) => "the disk cannot read it",
             Error::Broken => "the file system is damaged here",
+            Error::Unknown => "it is kept in a way that cannot be read yet",
             Error::NotFound => "there is no such file",
             Error::NotADirectory => "that is a file",
             Error::IsADirectory => "that is a directory",
@@ -50,7 +53,7 @@ pub struct Entry {
     /// Up to where somebody has written: past this there are zeroes, whatever the disk says.
     pub written: u64,
     /// Where it starts, in the way of its file system.
-    pub first: u32,
+    pub first: u64,
     /// All in one piece, and nobody has written down which.
     pub contiguous: bool,
 }
@@ -85,10 +88,13 @@ impl dyn Files + '_ {
             let wanted = name.to_lowercase();
             let mut found = None;
             self.list(here, &mut |e| {
-                if e.name.to_lowercase() == wanted || e.short.to_lowercase() == wanted {
+                // Some disks have two names that differ only in this: the exact one wins.
+                let exact = e.name == name;
+                let alike = || e.name.to_lowercase() == wanted || e.short.to_lowercase() == wanted;
+                if exact || found.is_none() && alike() {
                     found = Some(e);
                 }
-                found.is_none()
+                !exact
             })?;
             way.push(found.ok_or(Error::NotFound)?);
         }

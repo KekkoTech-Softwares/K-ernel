@@ -21,6 +21,7 @@ use crate::fat::{self, Fat};
 use crate::files::Files;
 use crate::ktest::kcheck;
 use crate::lock::Lock;
+use crate::ntfs::{self, Ntfs};
 
 /// A piece of a disk.
 #[derive(Clone)]
@@ -151,7 +152,8 @@ fn volumes(disk: &Arc<Disk>) -> Vec<Volume> {
 /// The files in there, if it is in a format that we know.
 fn open(volume: Volume) -> Option<Box<dyn Files>> {
     let fat = Fat::open(volume.clone()).map(|f| Box::new(f) as Box<dyn Files>);
-    fat.or_else(|| Some(Box::new(ExFat::open(volume)?)))
+    let exfat = || ExFat::open(volume.clone()).map(|f| Box::new(f) as Box<dyn Files>);
+    fat.or_else(exfat).or_else(|| Some(Box::new(Ntfs::open(volume)?)))
 }
 
 /// Gives the letters. Once, after the disks.
@@ -253,6 +255,7 @@ pub fn test() {
 
     let format = |b| open(Volume::whole(disk::in_memory(b))).map(|f| f.format());
     kcheck!(format(fat::image()) == Some("FAT32") && format(exfat::image()) == Some("exFAT"));
+    kcheck!(format(ntfs::image()) == Some("NTFS"));
 
     // A volume that takes the whole disk, and then a table written over what was there.
     let mut b2 = fat::image();

@@ -199,7 +199,7 @@ impl Clusters {
             return Err(Error::Broken);
         }
         let mut enough = false;
-        self.follow(file.first, file.contiguous, &mut |piece| {
+        self.follow(file.first as u32, file.contiguous, &mut |piece| {
             let piece = &piece[..left.min(piece.len() as u64) as usize];
             left -= piece.len() as u64;
             let (good, stale) = piece.split_at(written.min(piece.len() as u64) as usize);
@@ -223,7 +223,7 @@ impl Files for Fat {
     }
 
     fn root(&self) -> Entry {
-        Entry { is_directory: true, first: self.root, ..Entry::default() }
+        Entry { is_directory: true, first: self.root as u64, ..Entry::default() }
     }
 
     fn content(&self, file: &Entry, each: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Error> {
@@ -234,7 +234,7 @@ impl Files for Fat {
         let mut left = 2 << 20; // no directory can be larger
         let mut in_circles = false;
         let mut long = LongName::NONE;
-        self.clusters.follow(directory.first, false, &mut |piece| {
+        self.clusters.follow(directory.first as u32, false, &mut |piece| {
             in_circles = left == 0;
             left -= piece.len().min(left);
             for e in piece.as_chunks::<32>().0 {
@@ -256,7 +256,7 @@ impl Files for Fat {
                             size: u32_at(e, 28) as u64,
                             written: u32_at(e, 28) as u64,
                             contiguous: false,
-                            first: (u16_at(e, 20) as u32) << 16 | u16_at(e, 26) as u32,
+                            first: (u16_at(e, 20) as u64) << 16 | u16_at(e, 26) as u64,
                         };
                         if !each(entry) {
                             return false;

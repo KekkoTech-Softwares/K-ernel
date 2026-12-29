@@ -42,6 +42,7 @@ mod lock;
 mod mm;
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 mod multiboot;
+mod ntfs;
 mod nvme;
 mod panic;
 mod pci;

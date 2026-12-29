@@ -56,7 +56,7 @@ been tried yet.
 - [x] **Phase 3** — exceptions and hardware interrupts, timer, keyboard
 - [ ] **Phase 4** — memory management (physical allocator, paging with W^X and heap done; page-fault handling next)
 - [ ] **Phase 5** — multitasking (preemptive tasks and isolated user programs done)
-- [ ] **Phase 6** — drivers and filesystem (files can be read from FAT32 and exFAT, on SATA and NVMe disks and USB sticks)
+- [ ] **Phase 6** — drivers and filesystem (files can be read from FAT32, exFAT and NTFS, on SATA and NVMe disks and USB sticks)
 
 ### Requirements
 
@@ -187,6 +187,7 @@ kernel/volume.rs      Partitions, and the letters of the drives: D:, E: and so o
 kernel/files.rs       What every file system offers: paths, directories, contents
 kernel/fat.rs         Files in FAT32: untrusted input too. Read only
 kernel/exfat.rs       The same for exFAT
+kernel/ntfs.rs        The same for NTFS, the disks of Windows
 kernel/mm/pmm.rs      Physical memory manager: a bitmap, one bit per 4 KiB frame
 kernel/mm/paging.rs   Page tables, common to the two machines
 kernel/mm/heap.rs     Dynamic memory, behind Box, Vec and the others
@@ -310,7 +311,7 @@ ancora stata provata.
 - [x] **Fase 3** — eccezioni e interrupt hardware, timer, tastiera
 - [ ] **Fase 4** — gestione della memoria (allocatore fisico, paging con W^X e heap fatti; poi la gestione dei page fault)
 - [ ] **Fase 5** — multitasking (task con prelazione e programmi utente isolati fatti)
-- [ ] **Fase 6** — driver e filesystem (si leggono i file in FAT32 ed exFAT, su dischi SATA e NVMe e chiavette USB)
+- [ ] **Fase 6** — driver e filesystem (si leggono i file in FAT32, exFAT e NTFS, su dischi SATA e NVMe e chiavette USB)
 
 ### Requisiti
 
@@ -442,6 +443,7 @@ kernel/volume.rs      Partizioni, e le lettere delle unità: D:, E: e così via
 kernel/files.rs       Ciò che ogni file system offre: percorsi, cartelle, contenuti
 kernel/fat.rs         File in FAT32: anche questi non fidati. In sola lettura
 kernel/exfat.rs       Lo stesso per exFAT
+kernel/ntfs.rs        Lo stesso per NTFS, i dischi di Windows
 kernel/mm/pmm.rs      Gestore della memoria fisica: una bitmap, un bit per frame da 4 KiB
 kernel/mm/paging.rs   Page table, comuni alle due macchine
 kernel/mm/heap.rs     Memoria dinamica, dietro a Box, Vec e gli altri
