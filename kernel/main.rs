@@ -28,11 +28,13 @@ mod console;
 mod device;
 mod disk;
 mod elf;
+mod exfat;
 mod fat;
 // One of the two boot formats is only here for its tests, on each machine.
 #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
 mod fdt;
 mod fdt_test;
+mod files;
 mod input;
 mod ktest;
 mod lock;

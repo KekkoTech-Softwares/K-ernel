@@ -9,13 +9,16 @@
 // The tables come from the disk: untrusted input. A part that goes past the end, or a
 // table whose checksum is wrong, is as good as absent.
 
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::disk::{self, Disk, Error};
+use crate::exfat::{self, ExFat};
 use crate::fat::{self, Fat};
+use crate::files::Files;
 use crate::ktest::kcheck;
 use crate::lock::Lock;
 
@@ -28,7 +31,7 @@ pub struct Volume {
 
 pub struct Drive {
     pub letter: char,
-    pub files: Fat,
+    pub files: Box<dyn Files>,
 }
 
 static DRIVES: Lock<Vec<Arc<Drive>>> = Lock::new(Vec::new());
@@ -145,9 +148,15 @@ fn volumes(disk: &Arc<Disk>) -> Vec<Volume> {
     if found.is_empty() { vec![whole] } else { found }
 }
 
+/// The files in there, if it is in a format that we know.
+fn open(volume: Volume) -> Option<Box<dyn Files>> {
+    let fat = Fat::open(volume.clone()).map(|f| Box::new(f) as Box<dyn Files>);
+    fat.or_else(|| Some(Box::new(ExFat::open(volume)?)))
+}
+
 /// Gives the letters. Once, after the disks.
 pub fn init() {
-    let files = disk::list().into_iter().flat_map(|d| volumes(&d)).filter_map(Fat::open);
+    let files = disk::list().into_iter().flat_map(|d| volumes(&d)).filter_map(open);
     let drives = ('D'..='Z').zip(files).map(|(letter, files)| Arc::new(Drive { letter, files }));
     let drives = drives.collect();
     DRIVES.with(|d| *d = drives);
@@ -226,6 +235,9 @@ pub fn test() {
     copy[..20 * 512].copy_from_slice(&fat::image());
     copy[446..510].fill(b'A');
     kcheck!(parts(&copy) == [0..64]);
+
+    let format = |b| open(Volume::whole(disk::in_memory(b))).map(|f| f.format());
+    kcheck!(format(fat::image()) == Some("FAT32") && format(exfat::image()) == Some("exFAT"));
 
     // A volume that takes the whole disk, and then a table written over what was there.
     let mut b2 = fat::image();

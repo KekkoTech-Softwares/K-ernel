@@ -10,77 +10,39 @@
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
-use core::fmt;
 
 use crate::disk;
+use crate::files::{Entry, Error, Files, content, names, printable};
 use crate::ktest::kcheck;
 use crate::volume::Volume;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Error {
-    Disk(disk::Error),
-    /// It contradicts itself.
-    Broken,
-    NotFound,
-    NotADirectory,
-    IsADirectory,
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(match self {
-            Error::Disk(disk::Error::Silent) => "the disk does not answer",
-            Error::Disk(_) => "the disk cannot read it",
-            Error::Broken => "the file system is damaged here",
-            Error::NotFound => "there is no such file",
-            Error::NotADirectory => "that is a file",
-            Error::IsADirectory => "that is a directory",
-        })
-    }
-}
-
-impl From<disk::Error> for Error {
-    fn from(e: disk::Error) -> Self {
-        Error::Disk(e)
-    }
+/// The clusters of a volume, and the table that says which comes after which.
+pub struct Clusters {
+    pub volume: Volume,
+    /// Bytes in a sector of its own, which can be larger than those of the disk.
+    pub sector: u64,
+    /// Bytes in a cluster.
+    pub size: u64,
+    /// Where the table is, and the first cluster, in bytes.
+    pub table: u64,
+    pub data: u64,
+    /// How many there are. They are numbered from 2.
+    pub count: u32,
+    /// The bits of the table that count. All ones, or nearly, is the end of a chain.
+    pub mask: u32,
 }
 
 pub struct Fat {
-    pub volume: Volume,
-    /// Bytes in a sector of its own, which can be larger than those of the disk.
-    sector: u64,
-    cluster: u64,
-    /// Where the table of the clusters is, and the first of them, in bytes.
-    table: u64,
-    data: u64,
-    /// How many there are. They are numbered from 2.
-    clusters: u32,
+    clusters: Clusters,
     root: u32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Entry {
-    pub name: String,
-    /// The one for those who only know eleven characters.
-    short: String,
-    pub is_directory: bool,
-    pub size: u32,
-    first: u32,
-}
-
-fn u16_at(b: &[u8], at: usize) -> u16 {
+pub fn u16_at(b: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([b[at], b[at + 1]])
 }
 
-fn u32_at(b: &[u8], at: usize) -> u32 {
+pub fn u32_at(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
-}
-
-/// Whatever is on a disk must not be able to give orders to a terminal, nor to turn the
-/// way it writes and pass for something else.
-pub fn printable(c: char) -> char {
-    let turns = matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
-    if c.is_control() || turns { '?' } else { c }
 }
 
 /// The long name of a file comes before it, in pieces, the last one first.
@@ -161,41 +123,51 @@ impl Fat {
         let flags = u16_at(&b, 40);
         let copy = if flags & 0x80 != 0 { (flags & 0xF) as u64 } else { 0 };
         let data = reserved + tables * table_len;
-        let clusters = total.checked_sub(data)? / per_cluster as u64;
-        let clusters = clusters.min((table_len * sector / 4).saturating_sub(2)).min(0x0FFF_FFF5);
-        let fat = Fat {
+        let count = total.checked_sub(data)? / per_cluster as u64;
+        let count = count.min((table_len * sector / 4).saturating_sub(2)).min(0x0FFF_FFF5);
+        let clusters = Clusters {
             volume,
             sector,
-            cluster: sector * per_cluster as u64,
+            size: sector * per_cluster as u64,
             table: (reserved + copy * table_len) * sector,
             data: data * sector,
-            clusters: clusters as u32,
-            root: u32_at(&b, 44),
+            count: count as u32,
+            mask: 0x0FFF_FFFF,
         };
-        (copy < tables && fat.has(fat.root)).then_some(fat)
+        let root = u32_at(&b, 44);
+        (copy < tables && clusters.has(root)).then_some(Fat { clusters, root })
     }
+}
 
-    fn has(&self, cluster: u32) -> bool {
-        cluster >= 2 && cluster - 2 < self.clusters
+impl Clusters {
+    pub fn has(&self, cluster: u32) -> bool {
+        cluster >= 2 && cluster - 2 < self.count
     }
 
     /// Goes through the chain that starts there, a piece at a time, until `each` says
-    /// that it is enough.
-    fn follow(&self, first: u32, each: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Error> {
-        let mut piece = vec![0; self.cluster.min(disk::CHUNK as u64) as usize];
+    /// that it is enough. `contiguous`: there is no chain, one comes after the other, and
+    /// only `each` knows when it is over.
+    pub fn follow(&self, first: u32, contiguous: bool, each: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Error> {
+        let mut piece = vec![0; self.size.min(disk::CHUNK as u64) as usize];
         let mut table = vec![0; self.sector as usize];
         let mut table_at = u64::MAX;
         let mut cluster = first;
+        // One left behind, further and further on: to meet it again is to go in circles.
+        let (mut steps, mut mark) = (0u32, 0);
         loop {
             if !self.has(cluster) {
                 return Err(Error::Broken);
             }
-            let start = self.data + (cluster as u64 - 2) * self.cluster;
-            for at in (start..start + self.cluster).step_by(piece.len()) {
+            let start = self.data + (cluster as u64 - 2) * self.size;
+            for at in (start..start + self.size).step_by(piece.len()) {
                 self.volume.read(at, &mut piece)?;
                 if !each(&piece) {
                     return Ok(());
                 }
+            }
+            if contiguous {
+                cluster += 1; // has() stops it long before it overflows
+                continue;
             }
             let entry = cluster as u64 * 4;
             let at = self.table + entry / self.sector * self.sector;
@@ -203,19 +175,66 @@ impl Fat {
                 self.volume.read(at, &mut table)?;
                 table_at = at;
             }
-            cluster = u32_at(&table, (entry % self.sector) as usize) & 0x0FFF_FFFF;
-            if cluster >= 0x0FFF_FFF8 {
+            cluster = u32_at(&table, (entry % self.sector) as usize) & self.mask;
+            if cluster >= self.mask & !7 {
                 return Ok(());
+            }
+            if cluster == mark || cluster == first {
+                return Err(Error::Broken);
+            }
+            steps += 1;
+            if steps.is_power_of_two() {
+                mark = cluster;
             }
         }
     }
 
-    /// Everything in a directory, until `each` says that it is enough.
-    fn entries(&self, first: u32, each: &mut dyn FnMut(Entry) -> bool) -> Result<(), Error> {
+    /// A file, whose chain has to be as long as it says.
+    pub fn content(&self, file: &Entry, each: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Error> {
+        let (mut left, mut written) = (file.size, file.written);
+        if left == 0 {
+            return Ok(()); // it has no clusters at all
+        }
+        if left > self.count as u64 * self.size {
+            return Err(Error::Broken);
+        }
+        let mut enough = false;
+        self.follow(file.first, file.contiguous, &mut |piece| {
+            let piece = &piece[..left.min(piece.len() as u64) as usize];
+            left -= piece.len() as u64;
+            let (good, stale) = piece.split_at(written.min(piece.len() as u64) as usize);
+            written -= good.len() as u64;
+            enough = !good.is_empty() && !each(good)
+                || !stale.is_empty() && !each(&vec![0; stale.len()]);
+            !enough && left > 0
+        })?;
+        // The chain was over before the file.
+        if enough || left == 0 { Ok(()) } else { Err(Error::Broken) }
+    }
+}
+
+impl Files for Fat {
+    fn format(&self) -> &'static str {
+        "FAT32"
+    }
+
+    fn volume(&self) -> &Volume {
+        &self.clusters.volume
+    }
+
+    fn root(&self) -> Entry {
+        Entry { is_directory: true, first: self.root, ..Entry::default() }
+    }
+
+    fn content(&self, file: &Entry, each: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Error> {
+        self.clusters.content(file, each)
+    }
+
+    fn entries(&self, directory: &Entry, each: &mut dyn FnMut(Entry) -> bool) -> Result<(), Error> {
         let mut left = 2 << 20; // no directory can be larger
         let mut in_circles = false;
         let mut long = LongName::NONE;
-        self.follow(first, &mut |piece| {
+        self.clusters.follow(directory.first, false, &mut |piece| {
             in_circles = left == 0;
             left -= piece.len().min(left);
             for e in piece.as_chunks::<32>().0 {
@@ -234,7 +253,9 @@ impl Fat {
                             name: long.finish(&e[..11]).unwrap_or_else(|| short.clone()),
                             short,
                             is_directory: kind & 0x10 != 0,
-                            size: u32_at(e, 28),
+                            size: u32_at(e, 28) as u64,
+                            written: u32_at(e, 28) as u64,
+                            contiguous: false,
                             first: (u16_at(e, 20) as u32) << 16 | u16_at(e, 26) as u32,
                         };
                         if !each(entry) {
@@ -248,60 +269,6 @@ impl Fat {
         if in_circles { Err(Error::Broken) } else { Ok(()) }
     }
 
-    /// What a path leads to; no path at all is the root. Upper and lower case are alike.
-    pub fn find(&self, path: &str) -> Result<Entry, Error> {
-        let root = || Entry {
-            name: String::new(), short: String::new(), is_directory: true, size: 0, first: self.root,
-        };
-        let mut way = vec![root()];
-        for name in path.split(['/', '\\']).filter(|n| !matches!(*n, "" | ".")) {
-            let here = way.last().expect("the root is always there");
-            if !here.is_directory {
-                return Err(Error::NotADirectory);
-            }
-            if name == ".." {
-                way.truncate((way.len() - 1).max(1));
-                continue;
-            }
-            let wanted = name.to_lowercase();
-            let mut found = None;
-            self.entries(here.first, &mut |e| {
-                if e.name.to_lowercase() == wanted || e.short.to_lowercase() == wanted {
-                    found = Some(e);
-                }
-                found.is_none()
-            })?;
-            way.push(found.ok_or(Error::NotFound)?);
-        }
-        Ok(way.pop().unwrap_or_else(root))
-    }
-
-    pub fn list(&self, directory: &Entry, each: &mut dyn FnMut(Entry) -> bool) -> Result<(), Error> {
-        if !directory.is_directory {
-            return Err(Error::NotADirectory);
-        }
-        self.entries(directory.first, each)
-    }
-
-    /// The content of a file, a piece at a time, until `each` says that it is enough.
-    pub fn read(&self, file: &Entry, each: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), Error> {
-        if file.is_directory {
-            return Err(Error::IsADirectory);
-        }
-        let mut left = file.size as usize;
-        if left == 0 {
-            return Ok(()); // it has no clusters at all
-        }
-        let mut enough = false;
-        self.follow(file.first, &mut |piece| {
-            let piece = &piece[..piece.len().min(left)];
-            left -= piece.len();
-            enough = !each(piece);
-            !enough && left > 0
-        })?;
-        // The chain was over before the file.
-        if enough || left == 0 { Ok(()) } else { Err(Error::Broken) }
-    }
 }
 
 /// 20 sectors: the header, one table, then the clusters, of a sector each.
@@ -350,24 +317,6 @@ fn open(b: &[u8]) -> Option<Fat> {
     Fat::open(Volume::whole(disk::in_memory(b.to_vec())))
 }
 
-fn content(fat: &Fat, path: &str) -> Result<Vec<u8>, Error> {
-    let mut all = Vec::new();
-    fat.read(&fat.find(path)?, &mut |piece| {
-        all.extend_from_slice(piece);
-        true
-    })?;
-    Ok(all)
-}
-
-fn names(fat: &Fat, path: &str) -> Result<Vec<String>, Error> {
-    let mut all = Vec::new();
-    fat.list(&fat.find(path)?, &mut |e| {
-        all.push(e.name);
-        true
-    })?;
-    Ok(all)
-}
-
 pub fn test() {
     let b = image();
     let Some(fat) = open(&b) else { return kcheck!(false) };
@@ -389,16 +338,22 @@ pub fn test() {
     kcheck!([(510, 0), (11, 3), (13, 3), (16, 0), (32, 21), (36, 0), (44, 1), (44, 20), (17, 1)]
         .iter()
         .all(|&(at, value)| broken(at, value).is_none()));
-    // A file that goes in circles is as long as it says; a directory never ends. A chain
+    // A file and a directory that go in circles, from the start and from further on. A chain
     // too short, one that goes outside, and a long name that is somebody else's.
     let file = |at, value| broken(at, value).map(|f| content(&f, "perche~1.txt").map(|t| t.len()));
-    kcheck!(file(524, 3) == Some(Ok(700)) && file(524, 200) == Some(Err(Error::Broken)));
+    kcheck!(file(524, 3) == Some(Err(Error::Broken)) && file(524, 200) == Some(Err(Error::Broken)));
     kcheck!(file(1180, 0xFF) == Some(Ok(767)) && file(1181, 0xFF) == Some(Err(Error::Broken)));
     kcheck!(file(1172, 1) == Some(Err(Error::Broken))); // the upper half of where it starts
     let mut round = b.clone();
+    round[532..536].copy_from_slice(&[5, 0, 0, 0]); // 3, then 5 for ever
+    round[1182] = 1; // 65 KiB more: not even that much is there
+    kcheck!(open(&round).map(|f| content(&f, "perche~1.txt")) == Some(Err(Error::Broken)));
+    round[1180..1182].copy_from_slice(&[0, 8]);
+    round[1182] = 0;
+    kcheck!(open(&round).map(|f| content(&f, "perche~1.txt")) == Some(Err(Error::Broken)));
     round[520..524].copy_from_slice(&[2, 0, 0, 0]);
     round[1216..1536].fill(0xE5);
-    kcheck!(open(&round).map(|f| f.find("x")) == Some(Err(Error::Broken)));
+    kcheck!(open(&round).map(|f| (&f as &dyn Files).find("x")) == Some(Err(Error::Broken)));
     kcheck!(broken(1101, 0).map(|f| names(&f, "").map(|n| n[0].clone())) == Some(Ok("PERCHE~1.TXT".into())));
 
     let first = |at, value| broken(at, value).and_then(|f| names(&f, "").ok()?.into_iter().next());
@@ -417,7 +372,7 @@ pub fn test() {
     }
     let end = large.len();
     large[end - 32..].copy_from_slice(&b[1184..1216]);
-    kcheck!(open(&large).is_some_and(|f| f.find("sub").is_ok() && names(&f, "") == Ok(vec!["sub".to_string()])));
+    kcheck!(open(&large).is_some_and(|f| (&f as &dyn Files).find("sub").is_ok() && names(&f, "") == Ok(vec!["sub".to_string()])));
 
     // Any word turned into garbage: the answer does not matter, coming back does.
     let mut answers = 0;

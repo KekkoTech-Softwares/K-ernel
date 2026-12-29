@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use crate::arch;
 use crate::console::{self, Color, kprint};
-use crate::fat::{self, Entry, Fat};
+use crate::files::{self, Entry, Files};
 use crate::input::{self, Line};
 use crate::ktest::kcheck;
 use crate::program::PROGRAMS;
@@ -120,7 +120,7 @@ fn split_path(path: &str) -> Option<(char, &str)> {
 }
 
 /// Does something with what a path leads to, or says why not.
-fn with_path(path: &str, act: fn(&Fat, &Entry, &mut Pager) -> Result<(), fat::Error>) {
+fn with_path(path: &str, act: fn(&dyn Files, &Entry, &mut Pager) -> Result<(), files::Error>) {
     let Some((letter, rest)) = split_path(path) else {
         let drives: Vec<_> = volume::list().iter().map(|d| format!("{}:", d.letter)).collect();
         return match drives.is_empty() {
@@ -131,7 +131,7 @@ fn with_path(path: &str, act: fn(&Fat, &Entry, &mut Pager) -> Result<(), fat::Er
     let Some(drive) = volume::find(letter) else {
         return kprint!("there is no drive {}:\n", letter.to_ascii_uppercase());
     };
-    let files = &drive.files;
+    let files = &*drive.files;
     if let Err(why) = files.find(rest).and_then(|e| act(files, &e, &mut Pager { rows: 0 })) {
         kprint!("{path}: {why}\n");
     }
@@ -159,7 +159,7 @@ fn show(path: &str) {
         let mut rest = Vec::new();
         let mut print = |bytes: &[u8]| {
             let text = String::from_utf8_lossy(bytes).replace('\t', "    ");
-            pager.line(&text.trim_end_matches('\r').chars().map(fat::printable).collect::<String>())
+            pager.line(&text.trim_end_matches('\r').chars().map(files::printable).collect::<String>())
         };
         let (mut wanted, mut cut) = (true, false);
         files.read(entry, &mut |piece| {

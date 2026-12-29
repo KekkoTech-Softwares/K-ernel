@@ -158,14 +158,14 @@ pub fn disks() -> String {
     };
     let all: String = disk::list().into_iter().enumerate().map(line).collect();
     let drive = |d: Arc<Drive>| {
-        let volume = &d.files.volume;
+        let volume = d.files.volume();
         let on = disk::list().iter().position(|x| Arc::ptr_eq(x, &volume.disk)).unwrap_or(0);
-        format!("  {}:  FAT32 on disk {on:<34}{}\n", d.letter, units(volume.bytes()))
+        format!("  {}:  {} on disk {on:<34}{}\n", d.letter, d.files.format(), units(volume.bytes()))
     };
     let drives: String = volume::list().into_iter().map(drive).collect();
     match (all.is_empty(), drives.is_empty()) {
         (true, _) => "  none that the kernel can read\n".into(),
-        (_, true) => all + "\n  no drives: files are read only from FAT32 for now\n",
+        (_, true) => all + "\n  no drives: files are read only from FAT32 and exFAT for now\n",
         _ => all + "\n" + &drives,
     }
 }
