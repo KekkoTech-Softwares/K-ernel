@@ -38,6 +38,12 @@ SECTIONS
     .text : AT(ADDR(.text) - KERNEL_BASE) ALIGN(4K)
     {
         text_start = .;
+        /* The way into the kernel, alone in its pages: speculation.rs maps it, and
+         * .entry.data, where the rest of the kernel is not. */
+        entry_text_start = .;
+        *(.entry.text)
+        . = ALIGN(4K);
+        entry_text_end = .;
         *(.text .text.*)
     }
 
@@ -51,6 +57,10 @@ SECTIONS
     .data : AT(ADDR(.data) - KERNEL_BASE) ALIGN(4K)
     {
         data_start = .;
+        entry_data_start = .;
+        *(.entry.data)
+        . = ALIGN(4K);
+        entry_data_end = .;
         *(.data .data.*)
     }
 

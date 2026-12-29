@@ -157,6 +157,7 @@ arch/x86_64/pit.rs    64-bit tick counter, waits, and the 8254 for who has no AP
 arch/x86_64/acpi.rs   Turning the machine off
 arch/x86_64/keyboard.rs PS/2 keyboard, US and Italian layouts
 arch/x86_64/paging.rs What the bits of a page table entry mean
+arch/x86_64/speculation.rs  Against Meltdown and Spectre: programs run on tables without the kernel
 arch/x86_64/probe.rs  Touches an address to see whether it faults, for the self tests
 arch/x86_64/tests.rs  Self tests that read the machine state back from the CPU
 arch/aarch64/boot.s   Image header, descent from EL2, boot page tables, MMU on
@@ -236,12 +237,16 @@ project is to reuse existing Linux drivers (which are GPLv2) through a
 compatibility layer. A GPLv2-compatible core avoids a license conflict at that
 point.
 
+The image also holds work by others: the core libraries of Rust (MIT or Apache-2.0) and,
+on x86-64, letters from GNU Unifont (GPL-2.0-or-later) and GNU GRUB (GPL-3.0-or-later),
+which starts the kernel and is not part of it. `version` lists them.
+
 Every source file carries an [SPDX](https://spdx.dev/) identifier at the top,
 so the license stays attached to each file even when extracted from the
 project.
 
 Created and maintained by **KekkoTech Softwares**.
-Copyright © 2026 KekkoTech Softwares (Matteo Checcacci).
+Copyright © 2026 KekkoTech Softwares.
 
 ---
 
@@ -395,6 +400,7 @@ arch/x86_64/pit.rs    Contatore di tick a 64 bit, attese, e l'8254 per chi non h
 arch/x86_64/acpi.rs   Spegnimento della macchina
 arch/x86_64/keyboard.rs Tastiera PS/2, layout US e italiano
 arch/x86_64/paging.rs Che cosa significano i bit di una voce delle page table
+arch/x86_64/speculation.rs  Contro Meltdown e Spectre: i programmi girano su tabelle senza il kernel
 arch/x86_64/probe.rs  Tocca un indirizzo per vedere se dà un fault, per i self test
 arch/x86_64/tests.rs  Self test che rileggono dalla CPU lo stato della macchina
 arch/aarch64/boot.s   Header dell'immagine, discesa da EL2, page table di boot, MMU
@@ -475,9 +481,13 @@ termine del progetto è riusare i driver Linux esistenti (che sono GPLv2)
 tramite un layer di compatibilità. Un core compatibile con la GPLv2 evita un
 conflitto di licenza in quel momento.
 
+L'immagine contiene anche lavoro di altri: le librerie di base di Rust (MIT o
+Apache-2.0) e, su x86-64, le lettere di GNU Unifont (GPL-2.0-or-later) e GNU GRUB
+(GPL-3.0-or-later), che avvia il kernel e non ne fa parte. `version` li elenca.
+
 Ogni file sorgente riporta in testa un identificatore [SPDX](https://spdx.dev/),
 così la licenza resta associata al singolo file anche se viene estratto dal
 progetto.
 
 Creato e mantenuto da **KekkoTech Softwares**.
-Copyright © 2026 KekkoTech Softwares (Matteo Checcacci).
+Copyright © 2026 KekkoTech Softwares.

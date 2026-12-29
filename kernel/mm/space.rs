@@ -32,7 +32,7 @@ type Refusal = &'static str;
 
 impl Space {
     fn new() -> Option<Self> {
-        let root = paging::new_table()?;
+        let root = paging::new_root()?;
         entry::share_kernel(root);
         Some(Space { root, pages: 0 })
     }
@@ -96,7 +96,7 @@ impl Space {
         for page in (USABLE.end - STACK_SIZE..USABLE.end).step_by(PAGE as usize) {
             space.add(page, Access::UserData, 0, &[])?;
         }
-        entry::publish();
+        entry::seal(space.root);
         Ok((space, elf.entry, USABLE.end))
     }
 

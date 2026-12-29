@@ -92,6 +92,14 @@ static EMPTY: Empty = Empty([0; 512]);
 /// The kernel's half has tables of its own.
 pub fn share_kernel(_new: u64) {}
 
+/// How many tables the root of a program is.
+pub const ROOTS: usize = 1;
+
+/// The memory of a program is all there, and will not grow.
+pub fn seal(_root: u64) {
+    publish();
+}
+
 /// Moves to the memory of a program, or away from all of them.
 ///
 /// # Safety

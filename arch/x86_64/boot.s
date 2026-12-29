@@ -124,7 +124,7 @@ start64:
     jmp rax
 
 .section .boot.bss, "aw", @nobits
-.balign 4096
+.balign 8192                        // bit 12 of cr3 has a meaning in idt.rs
 boot_pml4:          .skip 0x1000
 boot_pdpt_direct:   .skip 0x1000
 boot_pdpt_kernel:   .skip 0x1000

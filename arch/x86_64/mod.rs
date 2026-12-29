@@ -26,6 +26,7 @@ mod pic;
 mod pit;
 pub mod probe;
 mod serial;
+mod speculation;
 mod switch;
 mod tests;
 mod vga;
@@ -206,6 +207,7 @@ pub fn protect() {
     unsafe {
         asm!("mov {t}, cr4", "or {t}, {w}", "mov cr4, {t}", t = out(reg) _, w = in(reg) wanted);
     }
+    speculation::init();
 }
 
 /// Whatever can be typed on. After the self tests, which want no surprises.

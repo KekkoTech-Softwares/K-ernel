@@ -9,7 +9,9 @@
 
 use core::arch::asm;
 use core::mem::{offset_of, size_of};
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
+use super::speculation;
 use crate::RacyCell;
 
 pub const KERNEL_CODE: u16 = 0x08;
@@ -49,6 +51,7 @@ const _: () = assert!(size_of::<Tss>() == 104 && offset_of!(Tss, iomap_base) == 
 /// two slots. User data comes before user code because sysret computes both
 /// selectors from a single base, in that order.
 const ENTRIES: usize = 7;
+#[unsafe(link_section = ".entry.data")]
 static GDT: RacyCell<[u64; ENTRIES]> = RacyCell::new([
     0,
     0x00AF_9A00_0000_FFFF, // present, DPL 0, code, L = 1
@@ -59,6 +62,7 @@ static GDT: RacyCell<[u64; ENTRIES]> = RacyCell::new([
     0,
 ]);
 
+#[unsafe(link_section = ".entry.data")]
 static TSS: RacyCell<Tss> = RacyCell::new(Tss {
     reserved0: 0,
     rsp: [0; 3],
@@ -88,6 +92,15 @@ pub fn stack_guards() -> [u64; 1 + IST_STACKS] {
     [(&raw const boot_stack_guard) as u64, ist, ist + size, ist + 2 * size]
 }
 
+/// Where each of the three starts.
+pub fn ist_tops() -> [u64; IST_STACKS] {
+    core::array::from_fn(|i| STACKS.get() as u64 + ((i + 1) * size_of::<Stack>()) as u64)
+}
+
+pub fn tss() -> u64 {
+    TSS.get() as u64
+}
+
 /// What lgdt, lidt, sgdt and sidt read and write.
 #[repr(C, packed)]
 pub struct TablePointer {
@@ -105,31 +118,35 @@ pub fn boot_stack() -> u64 {
     (&raw const boot_stack_top) as u64
 }
 
-/// Where the CPU starts pushing when an interrupt takes it out of ring 3: the stack
-/// of the task that is running, or two of them would share one.
+/// The stack of the task that is running. idt.rs moves there by itself, when the CPU
+/// cannot: see speculation.rs.
+pub static KERNEL_STACK: AtomicU64 = AtomicU64::new(0);
+
+/// Where the kernel starts pushing when an interrupt takes the CPU out of ring 3: the
+/// stack of the task that is running, or two of them would share one.
 ///
 /// # Safety
 /// Interrupts are off.
 pub unsafe fn set_kernel_stack(top: u64) {
+    KERNEL_STACK.store(top, Relaxed);
+    let first = if speculation::SEPARATE.load(Relaxed) { speculation::entry_stack_top() } else { top };
     // SAFETY: a field of a packed struct, that the CPU reads only on its way in.
-    unsafe { (&raw mut (*TSS.get()).rsp[0]).write_unaligned(top) }
+    unsafe { (&raw mut (*TSS.get()).rsp[0]).write_unaligned(first) }
 }
 
 /// The stack an exception from user mode would land on.
 pub fn kernel_stack() -> u64 {
-    // SAFETY: a field of a packed struct, read whole.
-    unsafe { (&raw const (*TSS.get()).rsp[0]).read_unaligned() }
+    KERNEL_STACK.load(Relaxed)
 }
 
 pub fn init() {
     // SAFETY: boot, one CPU, interrupts off: nobody else looks at the tables.
     // The descriptors are valid before the instructions that load them.
     unsafe {
+        set_kernel_stack(boot_stack());
         let tss = &mut *TSS.get();
-        tss.rsp[0] = boot_stack();
-        let stacks = STACKS.get() as u64;
-        for i in 0..IST_STACKS {
-            tss.ist[i] = stacks + ((i + 1) * size_of::<Stack>()) as u64; // they grow down
+        for (i, top) in ist_tops().into_iter().enumerate() {
+            tss.ist[i] = top; // they grow down
         }
 
         let base = TSS.get() as u64;

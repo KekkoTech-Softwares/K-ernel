@@ -111,10 +111,24 @@ fn table(phys: u64) -> *mut Table {
 /// A frame full of zeroes.
 pub fn new_table() -> Option<u64> {
     let phys = pmm::alloc_contig(1, 1)?;
-    arch::flush_cache(table(phys).cast(), PAGE);
-    // SAFETY: a whole frame, just allocated: nobody else has it.
-    unsafe { table(phys).write_volatile([0; 512]) }
+    clear_table(phys);
     Some(phys)
+}
+
+/// `phys` is a whole frame, just allocated.
+fn clear_table(phys: u64) {
+    arch::flush_cache(table(phys).cast(), PAGE);
+    // SAFETY: per the caller: nobody else has it.
+    unsafe { table(phys).write_volatile([0; 512]) }
+}
+
+/// The root of a new tree: one table or more, as the machine wants.
+pub fn new_root() -> Option<u64> {
+    let root = pmm::alloc_contig(entry::ROOTS, entry::ROOTS)?;
+    for phys in (root..).step_by(PAGE as usize).take(entry::ROOTS) {
+        clear_table(phys);
+    }
+    Some(root)
 }
 
 /// The bytes of a frame.
@@ -191,6 +205,10 @@ pub fn free_user(root: u64) {
         pmm::free_contig(phys, 1);
     }
     walk(root, 4, 256);
+    // The others only repeat what is in the first.
+    for i in 1..entry::ROOTS as u64 {
+        pmm::free_contig(root + i * PAGE, 1);
+    }
 }
 
 /// map(), for the kernel itself, which cannot do without.
@@ -214,7 +232,7 @@ fn overlap(a: &Range<u64>, b: &Range<u64>) -> bool {
 /// Builds the tables and moves to them. Once, at boot, after the PMM: `ram_end`
 /// is where RAM ends.
 pub fn init(ram: impl RegionMap, ram_end: u64) {
-    let root = new_table().expect("paging: no memory for the page tables");
+    let root = new_root().expect("paging: no memory for the page tables");
     let (text, rodata, data) = sections();
     let end = (&raw const kernel_end) as u64;
 
@@ -277,9 +295,9 @@ pub fn init(ram: impl RegionMap, ram_end: u64) {
     DIRECT_MAP_SIZE.store(end, Ordering::Relaxed);
 }
 
-/// Calls `f` for every page mapped by the tables the CPU is using. For the self
+/// Calls `f` for every page mapped by the tables at `root`. For the self
 /// tests at boot: once there are tasks, map_data() may be changing them.
-pub fn for_each_page(mut f: impl FnMut(Entry)) {
+pub fn for_each_page(root: u64, mut f: impl FnMut(Entry)) {
     fn walk(phys: u64, level: u32, f: &mut dyn FnMut(Entry)) {
         for i in 0..512 {
             // SAFETY: a table in use, and nobody is changing it.
@@ -290,5 +308,5 @@ pub fn for_each_page(mut f: impl FnMut(Entry)) {
             }
         }
     }
-    walk(entry::root(), 4, &mut f);
+    walk(root, 4, &mut f);
 }

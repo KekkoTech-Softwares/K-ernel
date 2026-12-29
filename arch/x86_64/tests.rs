@@ -15,7 +15,7 @@ use core::sync::atomic::Ordering::Relaxed;
 use super::gdt::{self, Tss};
 use super::idt::{self, Gate};
 use super::keyboard::Decoder;
-use super::{apic, framebuffer, pic, pit, probe, vga};
+use super::{apic, framebuffer, pic, pit, probe, speculation, vga};
 use crate::ktest::kcheck;
 use crate::mm::paging::{DIRECT_MAP, Fault};
 
@@ -44,6 +44,7 @@ pub fn cpu() {
     let entry = |i| unsafe { pml4.add(i).read_volatile() };
     kcheck!(entry(0) == 0); // the null pointer leads nowhere
     kcheck!(entry(511) & 1 == 1 && entry(511) >> 63 == 0);
+    speculation::test();
     // The boot code is no longer mapped next to the rest of the image.
     kcheck!(probe::read(0xFFFF_FFFF_8010_0000) == Some(Fault::Missing));
 }

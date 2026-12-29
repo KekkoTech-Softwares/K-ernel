@@ -40,9 +40,9 @@ const PERIODIC: u32 = 1 << 17;
 /// Where the registers are: physical address, X2APIC, or 0 if it is not in use.
 static AT: AtomicU64 = AtomicU64::new(0);
 
-fn read_msr(msr: u32) -> u64 {
+pub fn read_msr(msr: u32) -> u64 {
     let (low, high): (u32, u32);
-    // SAFETY: only for the MSRs that init() found to exist.
+    // SAFETY: only reads; callers check that the CPU has it.
     unsafe { asm!("rdmsr", in("ecx") msr, out("eax") low, out("edx") high, options(nostack)) }
     (high as u64) << 32 | low as u64
 }

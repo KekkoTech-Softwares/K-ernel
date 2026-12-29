@@ -105,19 +105,34 @@ pub fn publish() {}
 /// Before running code that was just written: x86 notices by itself.
 pub fn publish_code(_code: &[u8]) {}
 
-/// The kernel's tables, without any program.
+/// The kernel's tables, without any program. A pair, as for programs: the second is
+/// what share_kernel() gives them of the kernel.
 static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
+
+/// The root of a program is two tables, one after the other. The second is in use while
+/// the program runs, on the CPUs where it cannot be the first: see speculation.rs.
+pub const ROOTS: usize = 2;
+pub const FOR_PROGRAM: u64 = 0x1000;
 
 /// There is one tree for both halves: the upper one of every program is the
 /// kernel's. No table can appear at the top level later: the last one is the one for
 /// the stacks of the tasks, and task::init() makes it.
 pub fn share_kernel(new: u64) {
     let table = |phys| phys_to_virt(phys, 4096).unwrap().cast::<[u64; 512]>();
-    // SAFETY: `new` is a table nobody uses yet; the other one is only read.
-    unsafe {
-        let kernel = &*table(KERNEL_ROOT.load(Ordering::Relaxed));
-        (&mut (*table(new)))[256..].copy_from_slice(&kernel[256..]);
+    for which in [0, FOR_PROGRAM] {
+        // SAFETY: `new` is a table nobody uses yet; the other one is only read.
+        unsafe {
+            let kernel = &*table(KERNEL_ROOT.load(Ordering::Relaxed) + which);
+            (&mut (*table(new + which)))[256..].copy_from_slice(&kernel[256..]);
+        }
     }
+}
+
+/// The memory of a program is all there, and will not grow.
+pub fn seal(root: u64) {
+    let table = |phys| phys_to_virt(phys, 4096).unwrap().cast::<[u64; 512]>();
+    // SAFETY: two tables of the same program, that has not started yet.
+    unsafe { (&mut (*table(root + FOR_PROGRAM)))[..256].copy_from_slice(&(&(*table(root)))[..256]) }
 }
 
 /// Moves to the memory of a program, or away from all of them.
@@ -128,6 +143,9 @@ pub unsafe fn enter(space: Option<u64>) {
     let wanted = space.unwrap_or(KERNEL_ROOT.load(Ordering::Relaxed));
     // Writing it forgets every translation: not when nothing changes.
     if wanted != root() {
+        if space.is_some() {
+            super::speculation::change_program();
+        }
         // SAFETY: both have the kernel in the upper half.
         unsafe { asm!("mov cr3, {}", in(reg) wanted, options(nostack, preserves_flags)) }
     }

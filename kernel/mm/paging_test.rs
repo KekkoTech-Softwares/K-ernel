@@ -39,7 +39,7 @@ pub fn run() {
 
     // Everything there is, in case the addresses above were lucky ones.
     let (mut pages, mut bad) = (0, 0);
-    for_each_page(|page| {
+    for_each_page(arch::entry::root(), |page| {
         pages += 1;
         bad += matches!(
             page,

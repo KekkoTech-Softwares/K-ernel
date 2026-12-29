@@ -164,7 +164,10 @@ fn test_no_memory() {
     // ponytail: pieces of 256 MiB at most. Larger ones when there is a machine with
     // hundreds of GiB, where this would take seconds.
     let take = || -> [Option<u64>; 64] { core::array::from_fn(|_| pmm::alloc_contig(1, 1)) };
-    let few = take();
+    // The first ones at 4 GiB, if there is RAM there: a program made of them finds out
+    // who keeps half of an address.
+    let first = pmm::alloc_contig(64, 1 << 20).or_else(|| pmm::alloc_contig(64, 1));
+    let few: [_; 64] = core::array::from_fn(|i| first.map(|at| at + i as u64 * 4096));
     let mut blocks: Vec<Vec<u8>> = Vec::with_capacity(256);
     let mut last = (0, 0);
     for count in (0..=16).rev().map(|order| 1usize << order) {

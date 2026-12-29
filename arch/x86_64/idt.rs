@@ -12,7 +12,7 @@ use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::gdt::{self, TablePointer};
-use super::{apic, pic, pit};
+use super::{apic, pic, pit, speculation};
 use crate::task::{self, Outcome};
 use crate::{RacyCell, syscall};
 use crate::console::{self, Color, kprint};
@@ -40,6 +40,7 @@ const HAS_ERROR_CODE: u32 = 1 << 8 // double fault
     | 1 << 30; // security
 
 global_asm!(
+    ".pushsection .entry.text, \"ax\"",
     ".balign {size}",
     ".global isr_stubs",
     "isr_stubs:",
@@ -55,7 +56,21 @@ global_asm!(
     ".endr",
     "",
     "isr_common:",
-    "push rax", "push rbx", "push rcx", "push rdx", "push rsi",
+    "push rax",
+    // Bit 12: a program was running, on its own tables, and this is not a stack to stay
+    // on. The eight values that are there move to the one of the task.
+    "mov rax, cr3",
+    "test eax, 0x1000",
+    "jz 2f",
+    "xor rax, 0x1000",
+    "mov cr3, rax",
+    "mov rax, rsp",
+    "mov rsp, [rip + {kernel_stack}]",
+    "push qword ptr [rax + 56]", "push qword ptr [rax + 48]", "push qword ptr [rax + 40]",
+    "push qword ptr [rax + 32]", "push qword ptr [rax + 24]", "push qword ptr [rax + 16]",
+    "push qword ptr [rax + 8]", "push qword ptr [rax]",
+    "2:",
+    "push rbx", "push rcx", "push rdx", "push rsi",
     "push rdi", "push rbp", "push r8",  "push r9",  "push r10",
     "push r11", "push r12", "push r13", "push r14", "push r15",
     // The interrupted code may have left DF set, and the ABI promises it clear.
@@ -68,14 +83,39 @@ global_asm!(
     "mov rdi, rsp",
     // The CPU aligned rsp to 16 before pushing; 5 + 2 + 15 slots keep it so.
     "call isr_dispatch",
+    "isr_return:",
     "pop r15", "pop r14", "pop r13", "pop r12", "pop r11",
     "pop r10", "pop r9",  "pop r8",  "pop rbp", "pop rdi",
-    "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
+    "pop rsi", "pop rdx", "pop rcx", "pop rbx",
+    "test byte ptr [rsp + 32], 3", // cs: back to the kernel, or to a program?
+    "jz 4f",
+    "cmp byte ptr [rip + {separate}], 0",
+    "je 3f",
+    // The same trip the other way. All eight, though vector and error code are of no use:
+    // whatever stayed there would be of another program.
+    "mov rax, rsp",
+    "lea rsp, [rip + {entry_stack} + 4096]",
+    "push qword ptr [rax + 56]", "push qword ptr [rax + 48]", "push qword ptr [rax + 40]",
+    "push qword ptr [rax + 32]", "push qword ptr [rax + 24]", "push qword ptr [rax + 16]",
+    "push qword ptr [rax + 8]", "push qword ptr [rax]",
+    "mov rax, cr3",
+    "or rax, 0x1000",
+    "mov cr3, rax",
+    "3:",
+    // Clears what the kernel left in the buffers inside the CPU, where it leaks.
+    "verw word ptr [rip + {segment}]",
+    "4:",
+    "pop rax",
     "add rsp, 16", // vector and error code
     "iretq",
+    ".popsection",
     size = const STUB_SIZE,
     count = const STUBS,
     mask = const HAS_ERROR_CODE,
+    kernel_stack = sym gdt::KERNEL_STACK,
+    separate = sym speculation::SEPARATE,
+    entry_stack = sym speculation::ENTRY_STACK,
+    segment = sym speculation::SEGMENT,
 );
 
 unsafe extern "C" {
@@ -146,6 +186,7 @@ impl Gate {
 
 pub const GATES: usize = 256;
 /// Vectors without a stub stay absent: using one is a #GP, not a jump to 0.
+#[unsafe(link_section = ".entry.data")]
 static IDT: RacyCell<[Gate; GATES]> = RacyCell::new([Gate::ABSENT; GATES]);
 
 /// Each on a stack of its own: a double fault mostly means the current one ran
@@ -301,6 +342,9 @@ extern "C" fn isr_dispatch(frame: &mut Frame) {
 
 /// Something happened while a program was running, or it asked for something.
 fn from_user(frame: &mut Frame, cr2: u64) {
+    speculation::enter_kernel();
+    // Still there: the program was running on the kernel's tables.
+    assert!(!speculation::is_entry_stack(&raw const *frame as u64), "a program could see the kernel");
     match frame.vector as usize {
         SYSCALL => {
             super::irq_enable();
@@ -332,23 +376,21 @@ fn from_user(frame: &mut Frame, cr2: u64) {
 /// needed any more.
 pub unsafe fn enter_user(entry: u64, stack: u64, argument: u64) -> ! {
     super::irq_disable();
-    // SAFETY: the five values iretq wants. The flags are a constant: interrupts on
-    // and nothing else.
-    unsafe {
-        asm!(
-            "push {ss}", "push rcx", "push 0x202", "push {cs}", "push rdx",
-            "xor eax, eax", "xor ebx, ebx", "xor ecx, ecx", "xor edx, edx", "xor esi, esi",
-            "xor ebp, ebp", "xor r8d, r8d", "xor r9d, r9d", "xor r10d, r10d", "xor r11d, r11d",
-            "xor r12d, r12d", "xor r13d, r13d", "xor r14d, r14d", "xor r15d, r15d",
-            "iretq",
-            ss = const gdt::USER_DATA,
-            cs = const gdt::USER_CODE,
-            in("rcx") stack - 8, // as after a call
-            in("rdx") entry,
-            in("rdi") argument,
-            options(noreturn),
-        )
-    }
+    // As if it had come from there: back through the same door. The flags are a
+    // constant: interrupts on and nothing else.
+    let frame = Frame {
+        r15: 0, r14: 0, r13: 0, r12: 0, r11: 0, r10: 0, r9: 0, r8: 0,
+        rbp: 0, rdi: argument, rsi: 0, rdx: 0, rcx: 0, rbx: 0, rax: 0,
+        vector: 0,
+        error: 0,
+        rip: entry,
+        cs: gdt::USER_CODE as u64,
+        rflags: 0x202,
+        rsp: stack - 8, // as after a call
+        ss: gdt::USER_DATA as u64,
+    };
+    // SAFETY: a whole frame, and per the caller nothing below it is needed.
+    unsafe { asm!("mov rsp, {}", "jmp isr_return", in(reg) &raw const frame, options(noreturn)) }
 }
 
 fn device(irq: usize) {
