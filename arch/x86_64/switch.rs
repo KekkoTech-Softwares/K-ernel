@@ -39,6 +39,9 @@ pub unsafe fn switch(save: *mut u64, load: u64, stack_top: u64, space: Option<u6
     unsafe {
         gdt::set_kernel_stack(stack_top);
         entry::enter(space);
+        // The kernel has no use for these and saves none of them, but a program can
+        // write them, and the next one would read what it wrote.
+        asm!("mov ds, {0:e}", "mov es, {0:e}", "mov fs, {0:e}", "mov gs, {0:e}", in(reg) 0);
         switch_stacks(save, load);
     }
 }

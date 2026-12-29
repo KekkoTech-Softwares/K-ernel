@@ -36,6 +36,8 @@ pub fn cpu() {
     kcheck!(low & 1 << 11 != 0); // NXE
     kcheck!(read_register!("cr0") & 1 << 16 != 0); // WP
     kcheck!(read_register!("cr4") & 1 << 5 != 0); // PAE
+    let has_mce = core::arch::x86_64::__cpuid(1).edx & 0x80 != 0;
+    kcheck!((read_register!("cr4") & 0x40 != 0) == has_mce);
 
     let pml4 = (DIRECT_MAP + read_register!("cr3")) as *const u64;
     // SAFETY: cr3 points to the live table, and the direct map reaches it.

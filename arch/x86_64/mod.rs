@@ -31,7 +31,8 @@ mod tests;
 mod vga;
 
 use crate::ktest::Suite;
-use crate::mm::RegionMap;
+use crate::mm::paging::kernel_image;
+use crate::mm::{Region, RegionMap};
 use crate::multiboot::Info;
 
 pub use entry::phys_limit;
@@ -108,6 +109,11 @@ pub unsafe fn init(magic: u64, mb_info: u64) -> (impl RegionMap, Range<u64>) {
     let info = info.flatten();
     // Before anything that may have something to say.
     let screen = info.as_ref().and_then(|(info, _)| info.framebuffer());
+    // Drawing must not go over the kernel, nor over what is still to be read.
+    let screen = screen.filter(|fb| {
+        let mut taken = [Some(kernel_image()), info.as_ref().map(|i| i.1.clone())].into_iter().flatten();
+        taken.all(|t| fb.range().end <= t.start || t.end <= fb.range().start)
+    });
     vga::start(screen.filter(|fb| entry::early_map(&fb.range())));
     gdt::init();
     // The PIC before the IDT: out of reset it raises vectors 8-15, which are
@@ -118,7 +124,11 @@ pub unsafe fn init(magic: u64, mb_info: u64) -> (impl RegionMap, Range<u64>) {
     assert!(magic == BOOTLOADER_MAGIC, "not booted through Multiboot 2: magic {magic:#010x}");
     let (info, bytes) = info.expect("the bootloader left nothing readable");
     info.acpi().into_iter().for_each(acpi::init);
-    (info.memory_map().expect("the bootloader gave no memory map"), bytes)
+    // The map may not know about the screen, and nobody must be given those frames.
+    let screen = devices().next().map(|r| {
+        Ok(Region { base: r.start, len: r.end - r.start, available: false })
+    });
+    (info.memory_map().expect("the bootloader gave no memory map").chain(screen), bytes)
 }
 
 /// What the CPU calls itself.
@@ -153,7 +163,8 @@ pub fn reboot() {
 
 /// Turns on what the CPU has to keep the kernel away from the memory of programs: it
 /// never executes it (SMEP) nor touches it by mistake (SMAP). And programs do not get
-/// to know where the kernel's tables are (UMIP).
+/// to know where the kernel's tables are (UMIP). A hardware error becomes an exception
+/// (MCE): without it the CPU resets, and nobody knows why.
 ///
 /// The control registers are written whole: what the firmware left on is not ours to
 /// trust. The x87, MMX and SSE registers in particular must stay closed, because no
@@ -175,11 +186,15 @@ pub fn protect() {
             in("ecx") 0xC000_0080u32, out("eax") _, out("edx") _,
         );
     }
-    let features = if __cpuid(0).eax >= 7 { __cpuid_count(7, 0) } else { return };
+    let (ebx, ecx) = match __cpuid(0).eax {
+        7.. => (__cpuid_count(7, 0).ebx, __cpuid_count(7, 0).ecx),
+        _ => (0, 0),
+    };
     let bits = [
-        (features.ebx >> 7 & 1, 20),
-        (features.ebx >> 20 & 1, 21),
-        (features.ecx >> 2 & 1, 11),
+        (ebx >> 7 & 1, 20),
+        (ebx >> 20 & 1, 21),
+        (ecx >> 2 & 1, 11),
+        (__cpuid(1).edx >> 7 & 1, 6),
     ];
     let wanted = bits.iter().fold(0u64, |all, &(has, bit)| all | (has as u64) << bit);
     // SAFETY: only what the CPU says it has; the kernel does none of those things.

@@ -95,6 +95,15 @@ pub fn run() {
     kcheck!(several.len() == 3);
     kcheck!(several.iter().all(|p| wait(p) == Some(Outcome::Ended(0))));
 
+    // What one leaves in the registers, the next must not find.
+    let writer = start(26);
+    task::sleep(3);
+    kcheck!(writer.as_ref().is_some_and(|p| p.outcome().is_none()));
+    kcheck!(outcome(27) == Some(Outcome::Ended(0)));
+    writer.iter().for_each(|p| p.stop());
+    kcheck!(writer.is_some_and(|p| wait(&p) == Some(Outcome::Stopped)));
+    kcheck!(outcome(27) == Some(Outcome::Ended(0)));
+
     // One that never ends, one that waits for a key, one that sleeps for ever.
     for which in 21..=23 {
         let program = start(which);

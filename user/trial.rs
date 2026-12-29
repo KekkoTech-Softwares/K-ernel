@@ -139,6 +139,29 @@ extern "C" fn _start(which: u64) -> ! {
         }
         24 => machine!("movd mm0, eax", "mrs x0, tcr_el1"),
         25 => machine!("fld1", "mrs x0, cntvct_el0"),
+        // Something in the registers that no switch saves, and who looks for it.
+        26 => {
+            #[cfg(target_arch = "x86_64")]
+            // SAFETY: see above.
+            unsafe {
+                asm!("mov ds, {0:e}", "mov es, {0:e}", "mov fs, {0:e}", "mov gs, {0:e}", in(reg) 0x1B)
+            }
+            loop {
+                core::hint::spin_loop();
+            }
+        }
+        27 => {
+            let found: u64 = 0;
+            #[cfg(target_arch = "x86_64")]
+            // SAFETY: see above.
+            let found = unsafe {
+                let (a, b, c, d): (u64, u64, u64, u64);
+                asm!("mov {0:r}, ds", "mov {1:r}, es", "mov {2:r}, fs", "mov {3:r}, gs",
+                    out(reg) a, out(reg) b, out(reg) c, out(reg) d);
+                found | a | b | c | d
+            };
+            end(found)
+        }
         _ => panic!("no such trial"),
     }
 }

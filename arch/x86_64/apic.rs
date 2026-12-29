@@ -26,6 +26,10 @@ pub const TIMER: u32 = 0x320;
 const LINT0: u32 = 0x350;
 const LINT1: u32 = 0x360;
 const ERROR: u32 = 0x370;
+const VERSION: u32 = 0x30;
+/// Performance counters, temperature, corrected errors: which CPUs have them is in
+/// VERSION, as the number of the last one there is.
+const OTHERS: [(u32, u32); 3] = [(4, 0x340), (5, 0x330), (6, 0x2F0)];
 const INITIAL: u32 = 0x380;
 const CURRENT: u32 = 0x390;
 const DIVIDE: u32 = 0x3E0;
@@ -113,6 +117,15 @@ pub fn start(hz: u32) -> bool {
     silence_io_apic();
     write(TIMER, MASKED | idt::TIMER as u32);
     write(ERROR, MASKED);
+    let last = read(VERSION) >> 16 & 0xFF;
+    for (_, register) in OTHERS.into_iter().filter(|o| o.0 <= last) {
+        // Only the ones that would come here as an ordinary interrupt: the others are
+        // for the firmware, that needs them.
+        let value = read(register);
+        if value & 0x700 == 0 {
+            write(register, value | MASKED);
+        }
+    }
     write(LINT0, 0x700); // the pair of 8259, that give the vector themselves
     write(LINT1, 0x400); // non-maskable
     write(TASK_PRIORITY, 0);

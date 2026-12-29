@@ -141,8 +141,11 @@ pub unsafe fn activate(root: u64) {
     KERNEL_ROOT.store(root, Ordering::Relaxed);
     // SAFETY: per the caller. The memory types are the ones of a CPU out of reset, but
     // for number 1, write-through, that becomes write-combining: no page in use has it.
+    // What the caches hold of the screen goes out first, or it could come out later,
+    // over newer pixels.
     unsafe {
         asm!("wrmsr", in("ecx") 0x277, in("eax") 0x0007_0106, in("edx") 0x0007_0406, options(nostack));
+        asm!("wbinvd", options(nostack, preserves_flags));
         asm!("mov cr3, {}", in(reg) root, options(nostack, preserves_flags));
     }
 }
