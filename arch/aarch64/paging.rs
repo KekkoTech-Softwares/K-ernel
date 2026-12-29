@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // paging.rs — what the bits of a page table entry mean on ARMv8-A, stage 1.
 
@@ -43,7 +43,7 @@ pub fn page(phys: u64, access: Access, huge: bool) -> u64 {
         Access::Code => READ_ONLY | INNER_SHAREABLE,
         Access::ReadOnly => READ_ONLY | NO_EXECUTE | INNER_SHAREABLE,
         Access::Data => NO_EXECUTE | INNER_SHAREABLE,
-        Access::Device => NO_EXECUTE | DEVICE,
+        Access::Device | Access::Registers => NO_EXECUTE | DEVICE,
         Access::UserCode => USER | READ_ONLY | NO_EXECUTE | INNER_SHAREABLE,
         Access::UserReadOnly => USER | READ_ONLY | NO_EXECUTE | INNER_SHAREABLE,
         Access::UserData => USER | NO_EXECUTE | INNER_SHAREABLE,

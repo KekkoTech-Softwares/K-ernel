@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // main.rs — root of the kernel, and the first Rust code that runs.
 //
@@ -23,7 +23,10 @@ mod arch;
 #[cfg(target_arch = "aarch64")]
 #[path = "../arch/aarch64/mod.rs"]
 mod arch;
+mod ahci;
 mod console;
+mod device;
+mod disk;
 mod elf;
 // One of the two boot formats is only here for its tests, on each machine.
 #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
@@ -35,7 +38,9 @@ mod lock;
 mod mm;
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 mod multiboot;
+mod nvme;
 mod panic;
+mod pci;
 mod program;
 mod shell;
 mod syscall;
@@ -94,6 +99,8 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
         arch::halt();
     }
     kprint!("{TIMER_HZ} Hz, ticking: wheels up in 30\n");
+    disk::init();
+    krow!("disks", "{}", disk::list().len());
     ktest::run_live();
     input::choose_keymap();
     shell::run()

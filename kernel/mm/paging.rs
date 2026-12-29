@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // paging.rs — the kernel's own page tables, which replace the ones of boot.s.
 //
@@ -36,8 +36,10 @@ pub enum Access {
     Code,
     ReadOnly,
     Data,
-    /// Registers: no caching, no speculation.
+    /// What arch::devices() names: no caching, no speculation.
     Device,
+    /// The same, and each access by itself and in order.
+    Registers,
     /// The same three, for programs.
     UserCode,
     UserReadOnly,
@@ -218,9 +220,39 @@ fn must_map(root: u64, virt: u64, phys: u64, access: Access, huge: bool) {
     }
 }
 
+/// The tables in use grow by one page at a time.
+static ONE_AT_A_TIME: Lock<()> = Lock::new(());
+
+/// Where the registers of the devices found after the boot are mapped, one after the
+/// other. In the same top level entry as the stacks of the tasks: see share_kernel().
+const REGISTERS: Range<u64> = 0xFFFF_C040_0000_0000..0xFFFF_C040_4000_0000;
+
+/// Maps registers, for good. None: they are over RAM or out of reach, they are too many,
+/// or there is no memory for the tables.
+pub fn map_registers(phys: u64, len: u64) -> Option<*mut u8> {
+    static NEXT: Lock<u64> = Lock::new(REGISTERS.start);
+    let end = phys.checked_add(len).filter(|&end| len > 0 && end <= arch::phys_limit())?;
+    let (first, skip) = (phys & !(PAGE - 1), phys % PAGE);
+    let size = end.next_multiple_of(PAGE) - first;
+    if size > REGISTERS.end - REGISTERS.start || pmm::is_taken(first, size) {
+        return None;
+    }
+    let at = NEXT.with(|next| {
+        let at = *next;
+        let after = at.checked_add(size + PAGE)?; // a hole after each
+        (after <= REGISTERS.end).then(|| *next = after)?;
+        Some(at)
+    })?;
+    for offset in (0..size).step_by(PAGE as usize) {
+        let access = Access::Registers;
+        ONE_AT_A_TIME.with(|_| map(entry::root(), at + offset, first + offset, access, false)).ok()?;
+    }
+    entry::publish();
+    Some((at + skip) as *mut u8)
+}
+
 /// Adds a page of data to the tables in use, where there is none.
 pub fn map_data(virt: u64, phys: u64) {
-    static ONE_AT_A_TIME: Lock<()> = Lock::new(());
     ONE_AT_A_TIME.with(|_| must_map(entry::root(), virt, phys, Access::Data, false));
     entry::publish();
 }

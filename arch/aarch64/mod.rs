@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // mod.rs — ARMv8-A, 64 bit: what the rest of the kernel may ask of this machine.
 //
@@ -27,7 +27,7 @@ use crate::console::kerr;
 use crate::fdt::Fdt;
 use crate::ktest::Suite;
 use crate::mm::RegionMap;
-use crate::mm::paging::phys_to_virt;
+use crate::mm::paging::{map_registers, phys_to_virt};
 
 pub use entry::phys_limit;
 pub use exception::enter_user;
@@ -105,6 +105,52 @@ pub fn flush_cache(at: *const u8, len: u64) {
     }
     // SAFETY: a barrier.
     unsafe { asm!("dsb sy", options(nostack, preserves_flags)) }
+}
+
+/// What was written to memory comes before what is written next to a device.
+pub fn device_barrier() {
+    // SAFETY: a barrier.
+    unsafe { asm!("dsb sy", options(nostack, preserves_flags)) }
+}
+
+/// The first one: see pci::scan().
+pub const PCI_BUSES: u32 = 1;
+const PCI_BUS_SIZE: u64 = 1 << 20;
+
+/// Where the PCI devices say what they are, or 0; and where their registers can go.
+static PCI: AtomicU64 = AtomicU64::new(0);
+static PCI_WINDOW: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+fn pci_register(at: u32, register: u32) -> Option<*mut u32> {
+    static MAPPED: AtomicU64 = AtomicU64::new(0);
+    let phys = PCI.load(Ordering::Relaxed);
+    let offset = (at << 12 | register & 0xFFC) as u64;
+    if phys == 0 || offset >= PCI_BUS_SIZE {
+        return None;
+    }
+    if MAPPED.load(Ordering::Relaxed) == 0 {
+        MAPPED.store(map_registers(phys, PCI_BUS_SIZE)? as u64, Ordering::Relaxed);
+    }
+    Some((MAPPED.load(Ordering::Relaxed) + offset) as *mut u32)
+}
+
+/// A register of a PCI device: `at` is bus, slot and function. All ones: nobody there.
+pub fn pci_read(at: u32, register: u32) -> u32 {
+    // SAFETY: mapped, and reading the configuration changes nothing.
+    pci_register(at, register).map_or(u32::MAX, |r| unsafe { r.read_volatile() })
+}
+
+pub fn pci_write(at: u32, register: u32, value: u32) {
+    if let Some(r) = pci_register(at, register) {
+        // SAFETY: as above; pci.rs knows what it writes.
+        unsafe { r.write_volatile(value) }
+    }
+}
+
+/// Where to put registers that nobody has placed.
+pub fn pci_window() -> Range<u64> {
+    let [start, end] = &PCI_WINDOW;
+    start.load(Ordering::Relaxed)..end.load(Ordering::Relaxed)
 }
 
 pub fn devices() -> [Range<u64>; 3] {
@@ -213,6 +259,15 @@ pub unsafe fn init(device_tree: u64, load_address: u64) -> (impl RegionMap, Rang
 
     let line = tree.device("arm,pl011").and_then(|n| n.gic_interrupt()).filter(|&l| l >= 32);
     UART_LINE.store(line.unwrap_or(0), Ordering::Relaxed);
+
+    if let Some(node) = tree.device("pci-host-ecam-generic")
+        && let Some(ecam) = registers("pci-host-ecam-generic", 0, PCI_BUS_SIZE)
+        && let Some(window) = node.pci_window()
+    {
+        PCI.store(ecam, Ordering::Relaxed);
+        PCI_WINDOW[0].store(window.start, Ordering::Relaxed);
+        PCI_WINDOW[1].store(window.end, Ordering::Relaxed);
+    }
 
     let distributor = registers("arm,gic-v3", 0, 0x1_0000).expect("no GICv3");
     let redistributor =

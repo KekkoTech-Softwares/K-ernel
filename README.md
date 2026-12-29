@@ -56,7 +56,7 @@ been tried yet.
 - [x] **Phase 3** — exceptions and hardware interrupts, timer, keyboard
 - [ ] **Phase 4** — memory management (physical allocator, paging with W^X and heap done; page-fault handling next)
 - [ ] **Phase 5** — multitasking (preemptive tasks and isolated user programs done)
-- [ ] **Phase 6** — drivers and filesystem
+- [ ] **Phase 6** — drivers and filesystem (SATA and NVMe disks can be read)
 
 ### Requirements
 
@@ -175,6 +175,11 @@ kernel/ktest.rs       Boot-time self-test runner
 kernel/version.rs     Name and version
 kernel/multiboot.rs   Memory map and screen of a PC: untrusted input, every length checked
 kernel/fdt.rs         Device tree of an ARM machine: untrusted input as well
+kernel/device.rs      What drivers share: registers, memory for devices, waiting
+kernel/pci.rs         Finds the devices, and where their registers are
+kernel/disk.rs        The disks, whatever they are attached to. Read only
+kernel/ahci.rs        SATA disks
+kernel/nvme.rs        NVMe disks
 kernel/mm/pmm.rs      Physical memory manager: a bitmap, one bit per 4 KiB frame
 kernel/mm/paging.rs   Page tables, common to the two machines
 kernel/mm/heap.rs     Dynamic memory, behind Box, Vec and the others
@@ -298,7 +303,7 @@ ancora stata provata.
 - [x] **Fase 3** — eccezioni e interrupt hardware, timer, tastiera
 - [ ] **Fase 4** — gestione della memoria (allocatore fisico, paging con W^X e heap fatti; poi la gestione dei page fault)
 - [ ] **Fase 5** — multitasking (task con prelazione e programmi utente isolati fatti)
-- [ ] **Fase 6** — driver e filesystem
+- [ ] **Fase 6** — driver e filesystem (i dischi SATA e NVMe si leggono)
 
 ### Requisiti
 
@@ -418,6 +423,11 @@ kernel/ktest.rs       Esecuzione dei self test al boot
 kernel/version.rs     Nome e versione
 kernel/multiboot.rs   Memory map e schermo di un PC: input non fidato, ogni lunghezza verificata
 kernel/fdt.rs         Device tree di una macchina ARM: anche questo non fidato
+kernel/device.rs      Ciò che i driver condividono: registri, memoria per i dispositivi, attese
+kernel/pci.rs         Trova i dispositivi, e dove sono i loro registri
+kernel/disk.rs        I dischi, comunque siano collegati. In sola lettura
+kernel/ahci.rs        Dischi SATA
+kernel/nvme.rs        Dischi NVMe
 kernel/mm/pmm.rs      Gestore della memoria fisica: una bitmap, un bit per frame da 4 KiB
 kernel/mm/paging.rs   Page table, comuni alle due macchine
 kernel/mm/heap.rs     Memoria dinamica, dietro a Box, Vec e gli altri

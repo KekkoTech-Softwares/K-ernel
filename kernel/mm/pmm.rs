@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // pmm.rs — physical memory manager: a bitmap with one bit per 4 KiB frame.
 //
@@ -174,6 +174,13 @@ impl<'a> Pmm<'a> {
         self.free.iter().map(|w| w.count_ones() as usize).sum()
     }
 
+    /// Is any part of this RAM that we give out?
+    pub fn owns(&self, base: u64, len: u64) -> bool {
+        let first = self.frame_index(base / FRAME_SIZE);
+        let end = self.frame_index(base.saturating_add(len).div_ceil(FRAME_SIZE));
+        (first..end).any(|f| get(self.owned, f))
+    }
+
     /// Are there at least `count`? Without counting them all.
     pub fn has_free(&self, count: usize) -> bool {
         let mut found = 0;
@@ -230,6 +237,9 @@ static TOTAL: AtomicUsize = AtomicUsize::new(0);
 /// Nothing to give before init().
 static PMM: Lock<Pmm<'static>> = Lock::new(Pmm::new(&mut [], &mut []));
 
+/// RAM the kernel uses without having asked for it: itself, the map, the bitmaps.
+static OURS: Lock<[Range<u64>; 3]> = Lock::new([const { 0..0 }; 3]);
+
 /// Takes ownership of the RAM the map describes, and returns where it ends. Once,
 /// at boot. A map that does not hold together panics: guessing which RAM exists
 /// is worse than not booting. The range the map itself is in stays reserved.
@@ -259,6 +269,7 @@ pub unsafe fn init(map: impl RegionMap, map_bytes: Range<u64>) -> u64 {
         )
     };
 
+    OURS.with(|ours| *ours = [kernel.clone(), map_bytes.clone(), place..place + bytes]);
     PMM.with(|pmm| {
         *pmm = Pmm::new(free, owned);
         pmm.load(map).expect("pmm: malformed memory map");
@@ -296,6 +307,13 @@ pub fn free_kib() -> u64 {
 
 pub fn free_frames() -> usize {
     PMM.with(|pmm| pmm.free_frames())
+}
+
+/// Is any of this memory in use by the kernel, or for it to give out?
+pub fn is_taken(base: u64, len: u64) -> bool {
+    let end = base.saturating_add(len);
+    let ours = OURS.with(|o| o.iter().any(|r| base < r.end && r.start < end));
+    ours || base < LOW_MEMORY || PMM.with(|pmm| pmm.owns(base, len))
 }
 
 pub fn has_free(count: usize) -> bool {

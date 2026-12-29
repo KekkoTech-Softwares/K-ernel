@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // ktest.rs — self tests, run at every boot.
 //
@@ -9,12 +9,12 @@
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use crate::console::{self, kerr, kprint};
-use crate::{arch, fdt_test, input, mm, shell, syscall, task_test, ui, user_test};
+use crate::{ahci, arch, disk, fdt_test, input, mm, nvme, pci, shell, syscall, task_test, ui, user_test};
 
 pub type Suite = (&'static str, fn());
 
-const LIVE: &[Suite] = &[("task", task_test::run), ("user", user_test::run)];
-const OTHERS: &[Suite] = &[("fdt", fdt_test::run), ("input", input::test), ("shell", shell::test), ("syscall", syscall::test), ("ui", ui::test)];
+const LIVE: &[Suite] = &[("task", task_test::run), ("user", user_test::run), ("disk", disk::test_live)];
+const OTHERS: &[Suite] = &[("ahci", ahci::test), ("disk", disk::test), ("fdt", fdt_test::run), ("input", input::test), ("nvme", nvme::test), ("pci", pci::test), ("shell", shell::test), ("syscall", syscall::test), ("ui", ui::test)];
 
 static CHECKS: AtomicU32 = AtomicU32::new(0);
 static FAILED: AtomicU32 = AtomicU32::new(0);

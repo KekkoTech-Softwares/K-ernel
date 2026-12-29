@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // paging_test.rs — boot self tests for the page tables: they try what must not
 // work, and see whether the CPU agrees.
@@ -7,7 +7,7 @@
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use super::paging::{Entry, Fault, for_each_page, phys_to_virt, sections};
-use super::pmm;
+use super::{paging, pmm};
 use crate::arch::{self, probe};
 use crate::ktest::kcheck;
 
@@ -32,6 +32,12 @@ pub fn run() {
     kcheck!(RET.load(Relaxed) == u32::from_le_bytes(probe::RET));
 
     kcheck!(probe::read(0) == MISSING);
+    // RAM is not a place for registers: neither what the kernel uses nor what the PMM gives out.
+    let taken = [paging::kernel_image().start, paging::kernel_image().end - 1, 0, u64::MAX];
+    kcheck!(taken.iter().all(|&at| paging::map_registers(at, 4096).is_none()));
+    let frame = pmm::alloc_contig(1, 1);
+    kcheck!(frame.is_some_and(|f| paging::map_registers(f, 4096).is_none()));
+    frame.into_iter().for_each(|f| pmm::free_contig(f, 1));
     let guards = arch::stack_guards();
     kcheck!(guards.iter().all(|&g| g % 4096 == 0));
     kcheck!(guards.iter().all(|&g| probe::read(g) == MISSING));

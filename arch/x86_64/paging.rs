@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // paging.rs — what the bits of a page table entry mean on x86-64.
 
@@ -16,6 +16,7 @@ const WRITE: u64 = 1 << 1;
 const USER: u64 = 1 << 2;
 /// Entry 1 of the table of memory types, see activate().
 const WRITE_THROUGH: u64 = 1 << 3;
+const NO_CACHE: u64 = 1 << 4;
 const HUGE: u64 = 1 << 7; // in a page directory: 2 MiB, no table below
 const NO_EXECUTE: u64 = 1 << 63;
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
@@ -76,6 +77,7 @@ pub fn page(phys: u64, access: Access, huge: bool) -> u64 {
         // The only one here is the screen: writes can be gathered, and it is many
         // times faster.
         Access::Device => NO_EXECUTE | WRITE | WRITE_THROUGH,
+        Access::Registers => NO_EXECUTE | WRITE | WRITE_THROUGH | NO_CACHE, // entry 3
         Access::UserCode => USER,
         Access::UserReadOnly => USER | NO_EXECUTE,
         Access::UserData => USER | NO_EXECUTE | WRITE,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // mod.rs — x86-64: what the rest of the kernel may ask of this machine.
 //
@@ -32,6 +32,7 @@ mod tests;
 mod vga;
 
 use crate::ktest::Suite;
+use crate::lock::Lock;
 use crate::mm::paging::kernel_image;
 use crate::mm::{Region, RegionMap};
 use crate::multiboot::Info;
@@ -84,6 +85,39 @@ pub fn flush_cache(_at: *const u8, _len: u64) {}
 /// What is not to be mapped as memory: a screen made of pixels.
 pub fn devices() -> impl Iterator<Item = Range<u64>> {
     vga::pixels().into_iter().map(|fb| fb.range())
+}
+
+/// What was written to memory comes before what is written next to a device: here it
+/// always does, as long as the compiler agrees.
+pub fn device_barrier() {
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+}
+
+pub const PCI_BUSES: u32 = 256;
+
+/// The two ports are one conversation.
+static PCI: Lock<()> = Lock::new(());
+
+/// A register of a PCI device: `at` is bus, slot and function. All ones: nobody there.
+pub fn pci_read(at: u32, register: u32) -> u32 {
+    // SAFETY: the first port only chooses; reading the configuration changes nothing.
+    PCI.with(|_| unsafe {
+        io::outl(0xCF8, 1 << 31 | at << 8 | register & 0xFC);
+        io::inl(0xCFC)
+    })
+}
+
+pub fn pci_write(at: u32, register: u32, value: u32) {
+    // SAFETY: as above; pci.rs knows what it writes.
+    PCI.with(|_| unsafe {
+        io::outl(0xCF8, 1 << 31 | at << 8 | register & 0xFC);
+        io::outl(0xCFC, value);
+    });
+}
+
+/// Where to put registers that nobody has placed: nowhere, the firmware did it.
+pub fn pci_window() -> Range<u64> {
+    0..0
 }
 
 /// What the kernel found to work with, for the boot page.

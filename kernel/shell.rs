@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // shell.rs — the prompt, and the commands behind it. Part of the kernel until there
 // is a user space to move it to.
@@ -37,6 +37,7 @@ const COMMANDS: &[Command] = &[
     }),
     command(&["run"], "starts a program; without a name, lists them", run_program),
     command(&["mem"], "memory, in use and free", |_| block("Memory", &ui::memory())),
+    command(&["disks"], "the disks there are", |_| block("Disks", &ui::disks())),
     command(&["tasks"], "what is running", |_| block("Tasks", &ui::tasks())),
     command(&["uptime"], "time since the boot", |_| block("Time", &ui::uptime())),
     command(&["log"], "what the boot said, self tests included", log),

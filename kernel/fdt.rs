@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // fdt.rs — the flattened device tree, read as untrusted input.
 //
@@ -143,6 +143,7 @@ pub struct Node<'a> {
     reg: &'a [u8],
     interrupts: &'a [u8],
     method: &'a [u8],
+    ranges: &'a [u8],
     disabled: bool,
     /// How many 32-bit cells make an address and a size, in `reg`.
     cells: (u32, u32),
@@ -162,6 +163,18 @@ impl<'a> Node<'a> {
     /// How to call the firmware.
     pub fn method(&self) -> Option<&'a [u8]> {
         c_string(self.method)
+    }
+
+    /// Of a PCI host: where in memory its devices can have their registers. Below 4 GiB,
+    /// where all of them can, and where both sides call a place by the same address.
+    pub fn pci_window(&self) -> Option<Range<u64>> {
+        // What it is and an address for the devices, one for the CPU, and a size.
+        self.ranges.chunks_exact(28).find_map(|r| {
+            let (kind, inside) = (u32_at(r, 0)? >> 24 & 3, u64_at(r, 4)?);
+            let (start, size) = (u64_at(r, 12)?, u64_at(r, 20)?);
+            let end = start.checked_add(size)?;
+            (kind == 2 && inside == start && start > 0 && end <= 1 << 32).then_some(start..end)
+        })
     }
 
     pub fn gic_interrupt(&self) -> Option<u32> {
@@ -264,6 +277,7 @@ impl<'a> Nodes<'a> {
             reg: b"",
             interrupts: b"",
             method: b"",
+            ranges: b"",
             disabled: false,
             cells: self.cells.get(self.depth - 1).copied().unwrap_or((0, 0)),
         };
@@ -281,6 +295,7 @@ impl<'a> Nodes<'a> {
                         b"reg" => node.reg = value,
                         b"interrupts" => node.interrupts = value,
                         b"method" => node.method = value,
+                        b"ranges" => node.ranges = value,
                         b"status" => node.disabled = !matches!(value, b"okay\0" | b"ok\0"),
                         b"#address-cells" => own.0 = u32_at(value, 0)?,
                         b"#size-cells" => own.1 = u32_at(value, 0)?,

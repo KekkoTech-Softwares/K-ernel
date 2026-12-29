@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // fdt_test.rs — boot self tests for the device tree parser, on a tree built by
 // hand and then broken in every way we could think of.
@@ -9,7 +9,7 @@ use crate::ktest::kcheck;
 use crate::mm::Region;
 
 struct Blob {
-    bytes: [u8; 768],
+    bytes: [u8; 1024],
     len: usize,
 }
 
@@ -36,7 +36,7 @@ impl Blob {
     }
 }
 
-const STRINGS: &[u8] = b"reg\0compatible\0status\0#address-cells\0#size-cells\0interrupts\0method\0";
+const STRINGS: &[u8] = b"reg\0compatible\0status\0#address-cells\0#size-cells\0interrupts\0method\0ranges\0";
 const REG: u32 = 0;
 const COMPATIBLE: u32 = 4;
 const STATUS: u32 = 15;
@@ -44,6 +44,7 @@ const ADDRESS_CELLS: u32 = 22;
 const SIZE_CELLS: u32 = 37;
 const INTERRUPTS: u32 = 49;
 const METHOD: u32 = 60;
+const RANGES: u32 = 67;
 const STRUCTURE: usize = 40 + 32;
 
 fn words<const N: usize>(values: [u32; N]) -> [[u8; 4]; N] {
@@ -51,7 +52,7 @@ fn words<const N: usize>(values: [u32; N]) -> [[u8; 4]; N] {
 }
 
 fn tree() -> Blob {
-    let mut b = Blob { bytes: [0; 768], len: 40 };
+    let mut b = Blob { bytes: [0; 1024], len: 40 };
     // One reservation, then the pair of zeroes.
     b.put(&0x9000u64.to_be_bytes());
     b.put(&0x1000u64.to_be_bytes());
@@ -79,6 +80,13 @@ fn tree() -> Blob {
     b.property(COMPATIBLE, b"arm,pl011\0arm,primecell\0");
     b.property(REG, words([0, 0x7000, 0x100]).as_flattened());
     b.property(METHOD, b"hvc\0");
+    // As a PCI host: ports, a place that moves, and the good one.
+    let ranges = [
+        [0x0100_0000, 0, 0x3000, 0, 0x3000, 0, 0x1000],
+        [0x0200_0000, 0, 0, 0, 0x5000_0000, 0, 0x1000],
+        [0x0200_0000, 0, 0x6000_0000, 0, 0x6000_0000, 0, 0x2000],
+    ];
+    b.property(RANGES, ranges.map(words).as_flattened().as_flattened());
     b.property(INTERRUPTS, words([0, 5, 4]).as_flattened());
     b.word(2);
     b.word(2);
@@ -125,6 +133,8 @@ pub fn run() {
     kcheck!(uart("arm,pl01").is_none());
     kcheck!(fdt.device("arm,pl011").and_then(|n| n.gic_interrupt()) == Some(37));
     kcheck!(fdt.device("arm,pl011").and_then(|n| n.method()) == Some(b"hvc"));
+    let window = fdt.device("arm,pl011").and_then(|n| n.pci_window());
+    kcheck!(window == Some(0x6000_0000..0x6000_2000));
     let interrupt = |kind, n| {
         let bytes = words([kind, n, 4]);
         fdt::gic_interrupt(bytes.as_flattened())

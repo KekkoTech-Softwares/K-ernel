@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // ui.rs — how things look: the table at the top, and the pages Tab goes through.
 //
@@ -8,11 +8,13 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::console::{self, Color, kprint};
 use crate::ktest::kcheck;
 use crate::mm::pmm;
+use crate::disk::{self, Disk};
 use crate::{TIMER_HZ, arch, input, task, version};
 
 /// One less than the screen has on each side: a full row would wrap by itself.
@@ -58,7 +60,7 @@ type Page = (&'static str, fn() -> String);
 
 const PAGES: &[Page] = &[
     ("Boot", || console::log(console::LOG)),
-    ("Tests", || console::log(console::DETAILS).replace("\n\n", "\n")),
+    ("Tests", tests),
     ("System", system),
     ("Settings", settings),
 ];
@@ -146,6 +148,51 @@ fn clock(seconds: u64) -> (u64, u64, u64, u64) {
 pub fn uptime() -> String {
     let (days, h, m, s) = clock(arch::timer_ticks() / TIMER_HZ as u64);
     row("up for", &format!("{days} days, {h:02}:{m:02}:{s:02}"))
+}
+
+pub fn disks() -> String {
+    let line = |(i, d): (usize, Arc<Disk>)| {
+        let id = &d.identity;
+        format!("  {i:<4}{:<6}{:<42}{}\n", d.bus, id.model, units(id.bytes()))
+    };
+    let all: String = disk::list().into_iter().enumerate().map(line).collect();
+    if all.is_empty() { "  none that the kernel can read\n".into() } else { all }
+}
+
+/// As the makers of disks count: in thousands.
+fn units(bytes: u64) -> String {
+    let (one, unit) = match bytes {
+        0..1_000_000_000 => (1_000_000, "MB"),
+        1_000_000_000..1_000_000_000_000 => (1_000_000_000, "GB"),
+        _ => (1_000_000_000_000, "TB"),
+    };
+    format!("{}.{} {unit}", bytes / one, bytes % one / (one / 10))
+}
+
+/// The suites two in a row, without their dots; the rest as it is.
+fn tests() -> String {
+    let log = console::log(console::DETAILS);
+    let mut all = String::new();
+    let mut half = false;
+    for line in log.lines().filter(|l| !l.is_empty()) {
+        let score = line.split_whitespace().last().filter(|s| s.contains('/'));
+        match (line.strip_prefix("  ").and_then(|l| l.split_whitespace().next()), score) {
+            (Some(name), Some(score)) => {
+                all += &format!("  {name:<12}{score:<22}");
+                half = !half;
+                if !half {
+                    all.push('\n');
+                }
+            }
+            _ => {
+                if core::mem::take(&mut half) {
+                    all.push('\n');
+                }
+                all += &format!("{line}\n");
+            }
+        }
+    }
+    all
 }
 
 pub fn tasks() -> String {
@@ -245,6 +292,8 @@ pub fn test() {
     kcheck!(PAGES[SETTINGS - 1].0 == "Settings" && settings().starts_with("Keyboard\n"));
     kcheck!(clock(93_784) == (1, 2, 3, 4) && clock(86_399) == (0, 23, 59, 59));
 
+    kcheck!(units(500_107_862_016) == "500.1 GB" && units(67_108_864) == "67.1 MB");
+    kcheck!(units(2_000_398_934_016) == "2.0 TB");
     kcheck!(size(1536) == "1536 KiB = 1.5 MiB = 0.00 GiB");
     kcheck!(size(3 << 20) == "3145728 KiB = 3072.0 MiB = 3.00 GiB");
     kcheck!(size(1_100_000) == "1100000 KiB = 1074.2 MiB = 1.04 GiB");
