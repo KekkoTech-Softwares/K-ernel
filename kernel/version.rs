@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // version.rs — the one place where the version is written.
 
@@ -7,7 +7,7 @@ use crate::arch;
 use crate::console::{self, Color, kprint, section};
 
 pub const NAME: &str = "K-ernel";
-pub const VERSION: &str = "0.5.0";
+pub const VERSION: &str = "0.6.0";
 pub const CODENAME: &str = "Leonardo";
 pub const STAGE: &str = "Pre-Alpha";
 pub const COPYRIGHT: &str = "Copyright (C) 2026 KekkoTech Softwares";
