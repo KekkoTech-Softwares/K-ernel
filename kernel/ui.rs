@@ -37,14 +37,19 @@ const MAKER: &str = "
     ██  ██  ██████  ██  ██  ██  ██   ████     ██    ██████   █████  ██  ██
 ";
 
-/// Shows them for as long as it takes to read them, then the screen is empty again.
-/// A terminal keeps them above the boot.
+/// The name, then what there is to know about it, each for as long as it takes to read;
+/// then the screen is empty again. A terminal keeps them above the boot.
 pub fn splash() {
     kprint!("\n\n\n");
     console::colored(Color::LightCyan, format_args!("{TITLE}"));
     kprint!("\n{:^WIDTH$}\n", "Coded with passion by");
     console::colored(Color::LightRed, format_args!("{MAKER}\n"));
+    kprint!("{:^WIDTH$}\n", version::COPYRIGHT);
     arch::wait_ms(2000);
+    arch::screen_clear();
+    kprint!("\n");
+    version::about();
+    arch::wait_ms(3000);
     arch::screen_clear();
 }
 

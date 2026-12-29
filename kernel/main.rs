@@ -65,8 +65,7 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
     unsafe { mm::init(map, map_bytes) };
     arch::protect();
 
-    // The log starts below this: its page has a table that says the same.
-    version::print();
+    // The log starts here: what came before has a page of its own, and `version`.
     console::set_channels(console::ALL);
 
     section("Hardware");

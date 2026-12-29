@@ -38,6 +38,8 @@ pub use timer::{init as timer_init, ticks as timer_ticks, wait_ms};
 global_asm!(include_str!("boot.s"));
 
 pub const NAME: &str = "ARMv8-A";
+/// Work of others that is only in the image for this machine: what, licence, and why.
+pub const OTHERS_WORK: &[[&str; 3]] = &[];
 /// How ELF files call this machine.
 pub const ELF_MACHINE: u16 = 183;
 

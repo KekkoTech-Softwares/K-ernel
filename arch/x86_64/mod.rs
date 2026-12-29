@@ -47,6 +47,11 @@ pub use vga::{init as screen_clear, fix as screen_fix, home as screen_home, page
 global_asm!(include_str!("boot.s"));
 
 pub const NAME: &str = "x86-64";
+/// Work of others that is only in the image for this machine: what, licence, and why.
+pub const OTHERS_WORK: &[[&str; 3]] = &[
+    ["GNU Unifont", "GPL-2.0-or-later", "the letters on the screen"],
+    ["GNU GRUB", "GPL-3.0-or-later", "starts the kernel, and is not part of it"],
+];
 /// How ELF files call this machine.
 pub const ELF_MACHINE: u16 = 62;
 

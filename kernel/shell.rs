@@ -32,7 +32,7 @@ const COMMANDS: &[Command] = &[
     command(&["clear", "cls"], "clears the screen", |_| ui::shell_page()),
     command(&["version"], "version and licence", |_| {
         kprint!("\n");
-        version::print();
+        version::about();
         kprint!("\n");
     }),
     command(&["run"], "starts a program; without a name, lists them", run_program),
