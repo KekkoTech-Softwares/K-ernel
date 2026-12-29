@@ -10,11 +10,12 @@ use alloc::vec::Vec;
 
 use crate::arch;
 use crate::console::{self, Color, kprint};
+use crate::fat::{self, Entry, Fat};
 use crate::input::{self, Line};
 use crate::ktest::kcheck;
 use crate::program::PROGRAMS;
 use crate::task::{self, Outcome};
-use crate::{ui, version};
+use crate::{ui, version, volume};
 
 struct Command {
     /// The first is the one to remember, the others are shorter.
@@ -38,6 +39,8 @@ const COMMANDS: &[Command] = &[
     command(&["run"], "starts a program; without a name, lists them", run_program),
     command(&["mem"], "memory, in use and free", |_| block("Memory", &ui::memory())),
     command(&["disks"], "the disks there are", |_| block("Disks", &ui::disks())),
+    command(&["dir", "ls"], "what is in a directory: dir D:\\", directory),
+    command(&["type", "cat"], "shows a file: type D:\\readme.txt", show),
     command(&["tasks"], "what is running", |_| block("Tasks", &ui::tasks())),
     command(&["uptime"], "time since the boot", |_| block("Time", &ui::uptime())),
     command(&["log"], "what the boot said, self tests included", log),
@@ -79,24 +82,110 @@ fn help(_: &str) {
 }
 
 /// A screen at a time.
-fn log(_: &str) {
-    const ROWS: usize = 19; // under the table, with the question
-    let text = console::log(console::LOG) + &console::log(console::DETAILS);
-    let mut rows = 0;
-    for line in text.lines() {
+struct Pager {
+    rows: usize,
+}
+
+impl Pager {
+    /// False: enough.
+    fn line(&mut self, line: &str) -> bool {
+        const ROWS: usize = 19; // under the table, with the question
         let needed = line.chars().count() / 80 + 1; // a full row wraps, then ends
-        if rows + needed > ROWS {
+        if self.rows + needed > ROWS {
             kprint!("-- any key goes on, q stops --");
             let key = input::wait();
             kprint!("\r                              \r");
-            if key == 'q' {
-                return;
+            if matches!(key, 'q' | '\x03') {
+                return false;
             }
-            rows = 0;
+            self.rows = 0;
         }
-        rows += needed;
+        self.rows += needed;
         kprint!("{line}\n");
+        true
     }
+}
+
+fn log(_: &str) {
+    let text = console::log(console::LOG) + &console::log(console::DETAILS);
+    let mut pager = Pager { rows: 0 };
+    text.lines().all(|line| pager.line(line));
+}
+
+/// The drive a path starts with, and the rest.
+fn split_path(path: &str) -> Option<(char, &str)> {
+    let path = path.trim_matches('"');
+    let letter = path.chars().next().filter(char::is_ascii_alphabetic)?;
+    Some((letter, path[1..].strip_prefix(':')?))
+}
+
+/// Does something with what a path leads to, or says why not.
+fn with_path(path: &str, act: fn(&Fat, &Entry, &mut Pager) -> Result<(), fat::Error>) {
+    let Some((letter, rest)) = split_path(path) else {
+        let drives: Vec<_> = volume::list().iter().map(|d| format!("{}:", d.letter)).collect();
+        return match drives.is_empty() {
+            true => kprint!("there is no drive to read: see disks\n"),
+            false => kprint!("which one? Start from a drive, as in {}\\. There are: {}\n", drives[0], drives.join(" ")),
+        };
+    };
+    let Some(drive) = volume::find(letter) else {
+        return kprint!("there is no drive {}:\n", letter.to_ascii_uppercase());
+    };
+    let files = &drive.files;
+    if let Err(why) = files.find(rest).and_then(|e| act(files, &e, &mut Pager { rows: 0 })) {
+        kprint!("{path}: {why}\n");
+    }
+}
+
+fn directory(path: &str) {
+    with_path(path, |files, entry, pager| {
+        let line = |e: &Entry| match e.is_directory {
+            true => format!("  {:>12}  {}", "<DIR>", e.name),
+            false => format!("  {:>12}  {}", e.size, e.name),
+        };
+        if !entry.is_directory {
+            pager.line(&line(entry));
+            return Ok(());
+        }
+        files.list(entry, &mut |e| pager.line(&line(&e)))
+    });
+}
+
+/// A file as text.
+fn show(path: &str) {
+    with_path(path, |files, entry, pager| {
+        // ponytail: a line longer than this is cut, maybe through a letter with an accent.
+        const LONGEST: usize = 800;
+        let mut rest = Vec::new();
+        let mut print = |bytes: &[u8]| {
+            let text = String::from_utf8_lossy(bytes).replace('\t', "    ");
+            pager.line(&text.trim_end_matches('\r').chars().map(fat::printable).collect::<String>())
+        };
+        let (mut wanted, mut cut) = (true, false);
+        files.read(entry, &mut |piece| {
+            for &byte in piece {
+                if byte != b'\n' {
+                    rest.push(byte);
+                }
+                if byte == b'\n' && cut && matches!(rest[..], [] | [b'\r']) {
+                    cut = false; // it had just gone to a new line
+                    rest.clear();
+                } else if byte == b'\n' || rest.len() == LONGEST {
+                    wanted = print(&rest);
+                    cut = byte != b'\n';
+                    rest.clear();
+                }
+                if !wanted {
+                    return false;
+                }
+            }
+            true
+        })?;
+        if wanted && !rest.is_empty() {
+            print(&rest);
+        }
+        Ok(())
+    });
 }
 
 fn run_program(name: &str) {
@@ -180,6 +269,8 @@ pub fn run() -> ! {
 }
 
 pub fn test() {
+    kcheck!(split_path("d:\\a b\\c") == Some(('d', "\\a b\\c")) && split_path("\"D:/x\"") == Some(('D', "/x")));
+    kcheck!(["", ":", "a", "è:", "\\a", "1:"].iter().all(|p| split_path(p).is_none()));
     let found = |line| {
         let (command, _, rest) = parse(line);
         command.map(|c| (c.names[0], rest))

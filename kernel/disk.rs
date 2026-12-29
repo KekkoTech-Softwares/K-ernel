@@ -120,6 +120,19 @@ pub fn list() -> Vec<Arc<Disk>> {
     DISKS.with(|d| d.clone())
 }
 
+/// One made of memory, for the tests of what is on top.
+pub fn in_memory(content: Vec<u8>) -> Arc<Disk> {
+    struct Memory(Vec<u8>);
+    impl Driver for Memory {
+        fn read(&mut self, sector: u64, into: &mut [u8]) -> Result<(), Error> {
+            into.copy_from_slice(&self.0[sector as usize * 512..][..into.len()]);
+            Ok(())
+        }
+    }
+    let id = Identity::new(b"memory", content.len() as u64 / 512, 512).expect("no sectors");
+    Arc::new(Disk::new("RAM", id, Box::new(Memory(content))))
+}
+
 pub fn test() {
     let id = Identity::new(b"  A\0disk  ", 100, 512);
     kcheck!(id.as_ref().is_some_and(|i| i.model == "A disk" && i.bytes() == 51200));

@@ -28,6 +28,7 @@ mod console;
 mod device;
 mod disk;
 mod elf;
+mod fat;
 // One of the two boot formats is only here for its tests, on each machine.
 #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
 mod fdt;
@@ -49,6 +50,7 @@ mod task_test;
 mod ui;
 mod user_test;
 mod version;
+mod volume;
 
 use console::{kprint, krow, section};
 use mm::pmm;
@@ -101,6 +103,7 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
     kprint!("{TIMER_HZ} Hz, ticking: wheels up in 30\n");
     disk::init();
     krow!("disks", "{}", disk::list().len());
+    volume::init();
     ktest::run_live();
     input::choose_keymap();
     shell::run()

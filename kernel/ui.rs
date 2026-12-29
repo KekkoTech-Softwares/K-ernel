@@ -15,6 +15,7 @@ use crate::console::{self, Color, kprint};
 use crate::ktest::kcheck;
 use crate::mm::pmm;
 use crate::disk::{self, Disk};
+use crate::volume::{self, Drive};
 use crate::{TIMER_HZ, arch, input, task, version};
 
 /// One less than the screen has on each side: a full row would wrap by itself.
@@ -156,7 +157,17 @@ pub fn disks() -> String {
         format!("  {i:<4}{:<6}{:<42}{}\n", d.bus, id.model, units(id.bytes()))
     };
     let all: String = disk::list().into_iter().enumerate().map(line).collect();
-    if all.is_empty() { "  none that the kernel can read\n".into() } else { all }
+    let drive = |d: Arc<Drive>| {
+        let volume = &d.files.volume;
+        let on = disk::list().iter().position(|x| Arc::ptr_eq(x, &volume.disk)).unwrap_or(0);
+        format!("  {}:  FAT32 on disk {on:<34}{}\n", d.letter, units(volume.bytes()))
+    };
+    let drives: String = volume::list().into_iter().map(drive).collect();
+    match (all.is_empty(), drives.is_empty()) {
+        (true, _) => "  none that the kernel can read\n".into(),
+        (_, true) => all + "\n  no drives: files are read only from FAT32 for now\n",
+        _ => all + "\n" + &drives,
+    }
 }
 
 /// As the makers of disks count: in thousands.

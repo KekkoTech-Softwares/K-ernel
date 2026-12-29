@@ -56,7 +56,7 @@ been tried yet.
 - [x] **Phase 3** — exceptions and hardware interrupts, timer, keyboard
 - [ ] **Phase 4** — memory management (physical allocator, paging with W^X and heap done; page-fault handling next)
 - [ ] **Phase 5** — multitasking (preemptive tasks and isolated user programs done)
-- [ ] **Phase 6** — drivers and filesystem (SATA and NVMe disks can be read)
+- [ ] **Phase 6** — drivers and filesystem (files can be read from FAT32, on SATA and NVMe disks)
 
 ### Requirements
 
@@ -180,6 +180,8 @@ kernel/pci.rs         Finds the devices, and where their registers are
 kernel/disk.rs        The disks, whatever they are attached to. Read only
 kernel/ahci.rs        SATA disks
 kernel/nvme.rs        NVMe disks
+kernel/volume.rs      Partitions, and the letters of the drives: D:, E: and so on
+kernel/fat.rs         Files in FAT32: untrusted input too. Read only
 kernel/mm/pmm.rs      Physical memory manager: a bitmap, one bit per 4 KiB frame
 kernel/mm/paging.rs   Page tables, common to the two machines
 kernel/mm/heap.rs     Dynamic memory, behind Box, Vec and the others
@@ -303,7 +305,7 @@ ancora stata provata.
 - [x] **Fase 3** — eccezioni e interrupt hardware, timer, tastiera
 - [ ] **Fase 4** — gestione della memoria (allocatore fisico, paging con W^X e heap fatti; poi la gestione dei page fault)
 - [ ] **Fase 5** — multitasking (task con prelazione e programmi utente isolati fatti)
-- [ ] **Fase 6** — driver e filesystem (i dischi SATA e NVMe si leggono)
+- [ ] **Fase 6** — driver e filesystem (si leggono i file in FAT32, su dischi SATA e NVMe)
 
 ### Requisiti
 
@@ -428,6 +430,8 @@ kernel/pci.rs         Trova i dispositivi, e dove sono i loro registri
 kernel/disk.rs        I dischi, comunque siano collegati. In sola lettura
 kernel/ahci.rs        Dischi SATA
 kernel/nvme.rs        Dischi NVMe
+kernel/volume.rs      Partizioni, e le lettere delle unità: D:, E: e così via
+kernel/fat.rs         File in FAT32: anche questi non fidati. In sola lettura
 kernel/mm/pmm.rs      Gestore della memoria fisica: una bitmap, un bit per frame da 4 KiB
 kernel/mm/paging.rs   Page table, comuni alle due macchine
 kernel/mm/heap.rs     Memoria dinamica, dietro a Box, Vec e gli altri
