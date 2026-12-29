@@ -169,16 +169,6 @@ pub fn screen_home() {}
 pub fn screen_page(_open: bool) {}
 pub fn screen_color(_color: u8) {}
 
-/// No keyboard either: whoever is behind the serial port sends characters.
-pub const KEYMAPS: &[&str] = &[];
-pub fn keymap() -> Option<usize> {
-    None
-}
-pub fn set_keymap(_keymap: usize) {}
-pub fn guess_keymap() -> Option<usize> {
-    None
-}
-
 /// What the CPU says of itself: who made it, and which one it is.
 pub fn hardware() -> String {
     "PL011 serial port, GICv3, generic timer".into()

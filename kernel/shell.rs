@@ -15,7 +15,7 @@ use crate::input::{self, Line};
 use crate::ktest::kcheck;
 use crate::program::PROGRAMS;
 use crate::task::{self, Outcome};
-use crate::{ui, version, volume};
+use crate::{keyboard, ui, version, volume};
 
 struct Command {
     /// The first is the one to remember, the others are shorter.
@@ -224,16 +224,16 @@ fn run_program(name: &str) {
 }
 
 fn keymap(wanted: &str) {
-    let Some(current) = arch::keymap() else {
+    let Some(current) = keyboard::keymap() else {
         kprint!("no keyboard here: the terminal at the other end decides\n");
         return;
     };
-    match arch::KEYMAPS.iter().position(|&k| k == wanted) {
-        Some(i) => arch::set_keymap(i),
+    match keyboard::KEYMAPS.iter().position(|&k| k == wanted) {
+        Some(i) => keyboard::set_keymap(i),
         None if wanted.is_empty() => {
-            kprint!("{}, out of: {}\n", arch::KEYMAPS[current], arch::KEYMAPS.join(", "));
+            kprint!("{}, out of: {}\n", keyboard::KEYMAPS[current], keyboard::KEYMAPS.join(", "));
         }
-        None => kprint!("{wanted}: no such layout, only {}\n", arch::KEYMAPS.join(", ")),
+        None => kprint!("{wanted}: no such layout, only {}\n", keyboard::KEYMAPS.join(", ")),
     }
 }
 

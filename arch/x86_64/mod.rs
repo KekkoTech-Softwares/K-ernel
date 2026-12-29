@@ -40,7 +40,6 @@ use crate::multiboot::Info;
 pub use entry::phys_limit;
 pub use gdt::{boot_stack as boot_stack_top, kernel_stack, stack_guards};
 pub use idt::enter_user;
-pub use keyboard::{KEYMAPS, guess_keymap, keymap, set_keymap};
 pub use pit::{init as timer_init, ticks as timer_ticks, wait_ms};
 pub use serial::put as serial_put;
 pub use switch::{prepare_stack, switch};
@@ -63,7 +62,7 @@ pub const TESTS: &[Suite] = &[
     ("pic", tests::pic),
     ("idt", tests::idt),
     ("timer", tests::pit),
-    ("keyboard", tests::keyboard),
+    ("glyphs", tests::glyphs),
     ("switch", switch::test),
     ("acpi", acpi::test),
 ];

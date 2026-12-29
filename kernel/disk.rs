@@ -11,8 +11,8 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::ktest::kcheck;
-use crate::lock::Lock;
-use crate::{ahci, nvme, pci, task};
+use crate::lock::{Lock, Turns};
+use crate::{ahci, nvme, pci, usb};
 
 /// The most a driver is asked for at once.
 pub const CHUNK: usize = 4096;
@@ -45,9 +45,7 @@ pub struct Disk {
     /// How it is attached.
     pub bus: &'static str,
     pub identity: Identity,
-    /// Not here while somebody is using it: a disk takes its time, and waiting with the
-    /// lock would keep interrupts off.
-    driver: Lock<Option<Box<dyn Driver>>>,
+    driver: Turns<Box<dyn Driver>>,
 }
 
 static DISKS: Lock<Vec<Arc<Disk>>> = Lock::new(Vec::new());
@@ -78,25 +76,15 @@ impl Identity {
 
 impl Disk {
     pub fn new(bus: &'static str, identity: Identity, driver: Box<dyn Driver>) -> Self {
-        Disk { bus, identity, driver: Lock::new(Some(driver)) }
+        Disk { bus, identity, driver: Turns::new(driver) }
     }
 
     /// Not in an interrupt handler.
     pub fn read(&self, sector: u64, into: &mut [u8]) -> Result<(), Error> {
         self.identity.check(sector, into.len())?;
-        let mut driver = loop {
-            match self.driver.with(|d| d.take()) {
-                Some(driver) => break driver,
-                None => task::sleep(1),
-            }
-        };
-        let step = (CHUNK / self.identity.sector) as u64;
-        let result = into
-            .chunks_mut(CHUNK)
-            .zip((sector..).step_by(step as usize))
-            .try_for_each(|(part, sector)| driver.read(sector, part));
-        self.driver.with(|d| *d = Some(driver));
-        result
+        let step = CHUNK / self.identity.sector;
+        let mut parts = into.chunks_mut(CHUNK).zip((sector..).step_by(step));
+        self.driver.with(|d| parts.try_for_each(|(part, sector)| d.read(sector, part)))
     }
 }
 
@@ -104,16 +92,22 @@ impl Disk {
 pub fn init() {
     for device in pci::scan() {
         match device.class {
-            0x01_06_01 => ahci::start(&device).into_iter().for_each(add),
-            0x01_08_02 => nvme::start(&device).into_iter().for_each(add),
+            0x01_06_01 => ahci::start(&device).into_iter().map(Arc::new).for_each(add),
+            0x01_08_02 => nvme::start(&device).into_iter().map(Arc::new).for_each(add),
+            0x0C_03_30 => usb::start(&device).into_iter().for_each(add),
             _ => {}
         }
     }
 }
 
-fn add(disk: Disk) {
-    let disk = Arc::new(disk);
+pub fn add(disk: Arc<Disk>) {
     DISKS.with(|d| d.push(disk));
+}
+
+/// Somebody took it away.
+pub fn remove(disk: &Arc<Disk>) {
+    // What is no longer needed is dropped once the lock is free.
+    let _old = DISKS.with(|d| d.iter().position(|x| Arc::ptr_eq(x, disk)).map(|i| d.remove(i)));
 }
 
 pub fn list() -> Vec<Arc<Disk>> {

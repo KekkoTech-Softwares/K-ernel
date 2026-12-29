@@ -36,6 +36,7 @@ mod fdt;
 mod fdt_test;
 mod files;
 mod input;
+mod keyboard;
 mod ktest;
 mod lock;
 mod mm;
@@ -50,9 +51,11 @@ mod syscall;
 mod task;
 mod task_test;
 mod ui;
+mod usb;
 mod user_test;
 mod version;
 mod volume;
+mod xhci;
 
 use console::{kprint, krow, section};
 use mm::pmm;
@@ -107,6 +110,7 @@ extern "C" fn kernel_main(boot0: u64, boot1: u64) -> ! {
     krow!("disks", "{}", disk::list().len());
     volume::init();
     ktest::run_live();
+    usb::watch(); // a task that stays: the tests count them
     input::choose_keymap();
     shell::run()
 }

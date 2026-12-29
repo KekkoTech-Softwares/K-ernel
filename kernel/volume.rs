@@ -156,10 +156,25 @@ fn open(volume: Volume) -> Option<Box<dyn Files>> {
 
 /// Gives the letters. Once, after the disks.
 pub fn init() {
-    let files = disk::list().into_iter().flat_map(|d| volumes(&d)).filter_map(open);
-    let drives = ('D'..='Z').zip(files).map(|(letter, files)| Arc::new(Drive { letter, files }));
-    let drives = drives.collect();
-    DRIVES.with(|d| *d = drives);
+    disk::list().iter().for_each(attach);
+}
+
+/// Gives a letter to each volume of a disk: the first that nobody has.
+pub fn attach(disk: &Arc<Disk>) {
+    for files in volumes(disk).into_iter().filter_map(open) {
+        DRIVES.with(|d| {
+            if let Some(letter) = ('D'..='Z').find(|&l| d.iter().all(|x| x.letter != l)) {
+                d.push(Arc::new(Drive { letter, files }));
+                d.sort_by_key(|x| x.letter);
+            }
+        });
+    }
+}
+
+/// The disk is gone, and its drives with it.
+pub fn detach(disk: &Arc<Disk>) {
+    let gone = |x: &mut Arc<Drive>| Arc::ptr_eq(&x.files.volume().disk, disk);
+    let _old: Vec<_> = DRIVES.with(|d| d.extract_if(.., gone).collect());
 }
 
 pub fn list() -> Vec<Arc<Drive>> {

@@ -77,6 +77,16 @@ fn place(free: &mut Range<u64>, size: u64) -> Option<u64> {
 }
 
 impl Device {
+    /// One of the registers that each maker uses in its own way, from 0x40 on.
+    pub fn read_own(&self, register: u32) -> u32 {
+        arch::pci_read(self.at, register)
+    }
+
+    pub fn write_own(&self, register: u32, value: u32) {
+        assert!((0x40..0x100).contains(&register));
+        arch::pci_write(self.at, register, value);
+    }
+
     /// Hands off the memory, and not a word: whatever the firmware had it do, that memory
     /// is now somebody else's. First thing, and last if it is of no use.
     pub fn quiet(&self) {

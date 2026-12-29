@@ -9,12 +9,12 @@
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use crate::console::{self, kerr, kprint};
-use crate::{ahci, arch, disk, exfat, fat, fdt_test, input, mm, nvme, pci, shell, syscall, task_test, ui, user_test, volume};
+use crate::{ahci, arch, disk, exfat, fat, fdt_test, input, keyboard, mm, nvme, pci, shell, syscall, task_test, ui, usb, user_test, volume};
 
 pub type Suite = (&'static str, fn());
 
 const LIVE: &[Suite] = &[("task", task_test::run), ("user", user_test::run), ("disk", disk::test_live)];
-const OTHERS: &[Suite] = &[("ahci", ahci::test), ("disk", disk::test), ("exfat", exfat::test), ("fat", fat::test), ("fdt", fdt_test::run), ("input", input::test), ("nvme", nvme::test), ("pci", pci::test), ("shell", shell::test), ("syscall", syscall::test), ("ui", ui::test), ("volume", volume::test)];
+const OTHERS: &[Suite] = &[("ahci", ahci::test), ("disk", disk::test), ("exfat", exfat::test), ("fat", fat::test), ("fdt", fdt_test::run), ("input", input::test), ("keyboard", keyboard::test), ("nvme", nvme::test), ("pci", pci::test), ("shell", shell::test), ("syscall", syscall::test), ("ui", ui::test), ("usb", usb::test), ("volume", volume::test)];
 
 static CHECKS: AtomicU32 = AtomicU32::new(0);
 static FAILED: AtomicU32 = AtomicU32::new(0);

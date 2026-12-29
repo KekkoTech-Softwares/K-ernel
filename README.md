@@ -42,7 +42,7 @@ the hardware what it actually loaded, and tries what must not work.
 | Interrupts     | 8259A                          | GICv3                              |
 | Timer          | local APIC, or 8254            | generic timer                      |
 | Output         | VGA text or pixels, COM1       | PL011                              |
-| Input          | PS/2 keyboard, COM1            | PL011                              |
+| Input          | PS/2 and USB keyboards, COM1   | USB keyboards, PL011               |
 | Tried on       | QEMU, an ASUS X540LA           | QEMU `virt`, also on an Apple M5   |
 
 On the X540LA, a laptop with a Core i3-5005U, it started from a USB stick through
@@ -56,7 +56,7 @@ been tried yet.
 - [x] **Phase 3** — exceptions and hardware interrupts, timer, keyboard
 - [ ] **Phase 4** — memory management (physical allocator, paging with W^X and heap done; page-fault handling next)
 - [ ] **Phase 5** — multitasking (preemptive tasks and isolated user programs done)
-- [ ] **Phase 6** — drivers and filesystem (files can be read from FAT32 and exFAT, on SATA and NVMe disks)
+- [ ] **Phase 6** — drivers and filesystem (files can be read from FAT32 and exFAT, on SATA and NVMe disks and USB sticks)
 
 ### Requirements
 
@@ -155,7 +155,7 @@ arch/x86_64/framebuffer.rs  The same terminal in pixels, for UEFI (font: GNU Uni
 arch/x86_64/apic.rs   Timer inside the CPU: 100 Hz
 arch/x86_64/pit.rs    64-bit tick counter, waits, and the 8254 for who has no APIC
 arch/x86_64/acpi.rs   Turning the machine off
-arch/x86_64/keyboard.rs PS/2 keyboard, US and Italian layouts
+arch/x86_64/keyboard.rs PS/2 keyboard
 arch/x86_64/paging.rs What the bits of a page table entry mean
 arch/x86_64/speculation.rs  Against Meltdown and Spectre: programs run on tables without the kernel
 arch/x86_64/probe.rs  Touches an address to see whether it faults, for the self tests
@@ -180,6 +180,9 @@ kernel/pci.rs         Finds the devices, and where their registers are
 kernel/disk.rs        The disks, whatever they are attached to. Read only
 kernel/ahci.rs        SATA disks
 kernel/nvme.rs        NVMe disks
+kernel/xhci.rs        The USB controller
+kernel/usb.rs         What is plugged into it: keyboards and sticks, untrusted input
+kernel/keyboard.rs    From keys to characters, US and Italian layouts
 kernel/volume.rs      Partitions, and the letters of the drives: D:, E: and so on
 kernel/files.rs       What every file system offers: paths, directories, contents
 kernel/fat.rs         Files in FAT32: untrusted input too. Read only
@@ -293,7 +296,7 @@ deve funzionare.
 | Interrupt      | 8259A                          | GICv3                              |
 | Timer          | local APIC, or 8254            | timer generico                     |
 | Output         | testo VGA o pixel, COM1        | PL011                              |
-| Input          | tastiera PS/2, COM1            | PL011                              |
+| Input          | tastiere PS/2 e USB, COM1      | tastiere USB, PL011                |
 | Provato su     | QEMU, un ASUS X540LA           | QEMU `virt`, anche su un Apple M5  |
 
 Sull'X540LA, un portatile con un Core i3-5005U, è partito da una chiavetta USB con
@@ -307,7 +310,7 @@ ancora stata provata.
 - [x] **Fase 3** — eccezioni e interrupt hardware, timer, tastiera
 - [ ] **Fase 4** — gestione della memoria (allocatore fisico, paging con W^X e heap fatti; poi la gestione dei page fault)
 - [ ] **Fase 5** — multitasking (task con prelazione e programmi utente isolati fatti)
-- [ ] **Fase 6** — driver e filesystem (si leggono i file in FAT32 ed exFAT, su dischi SATA e NVMe)
+- [ ] **Fase 6** — driver e filesystem (si leggono i file in FAT32 ed exFAT, su dischi SATA e NVMe e chiavette USB)
 
 ### Requisiti
 
@@ -407,7 +410,7 @@ arch/x86_64/framebuffer.rs  Lo stesso terminale in pixel, per UEFI (font: GNU Un
 arch/x86_64/apic.rs   Timer dentro la CPU: 100 Hz
 arch/x86_64/pit.rs    Contatore di tick a 64 bit, attese, e l'8254 per chi non ha APIC
 arch/x86_64/acpi.rs   Spegnimento della macchina
-arch/x86_64/keyboard.rs Tastiera PS/2, layout US e italiano
+arch/x86_64/keyboard.rs Tastiera PS/2
 arch/x86_64/paging.rs Che cosa significano i bit di una voce delle page table
 arch/x86_64/speculation.rs  Contro Meltdown e Spectre: i programmi girano su tabelle senza il kernel
 arch/x86_64/probe.rs  Tocca un indirizzo per vedere se dà un fault, per i self test
@@ -432,6 +435,9 @@ kernel/pci.rs         Trova i dispositivi, e dove sono i loro registri
 kernel/disk.rs        I dischi, comunque siano collegati. In sola lettura
 kernel/ahci.rs        Dischi SATA
 kernel/nvme.rs        Dischi NVMe
+kernel/xhci.rs        Il controller USB
+kernel/usb.rs         Ciò che ci si collega: tastiere e chiavette, input non fidato
+kernel/keyboard.rs    Dai tasti ai caratteri, layout US e italiano
 kernel/volume.rs      Partizioni, e le lettere delle unità: D:, E: e così via
 kernel/files.rs       Ciò che ogni file system offre: percorsi, cartelle, contenuti
 kernel/fat.rs         File in FAT32: anche questi non fidati. In sola lettura

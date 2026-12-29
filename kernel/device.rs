@@ -53,8 +53,8 @@ impl Registers {
 }
 
 /// Memory for a device to read and write by itself.
-// ponytail: never given back. A driver stays for good, and one that gave up cannot know
-// whether its device is done writing.
+/// Given back only with free(): a driver that gave up cannot know whether its device is
+/// done writing.
 pub struct Dma {
     phys: u64,
     at: u64,
@@ -77,6 +77,11 @@ impl Dma {
         Some(Dma { phys, at: at as u64, len })
     }
 
+    /// The device has let go of it, for certain.
+    pub fn free(self) {
+        pmm::free_contig(self.phys, self.len / FRAME_SIZE as usize);
+    }
+
     /// The address the device wants.
     pub fn phys(&self, offset: usize) -> u64 {
         assert!(offset < self.len);
@@ -96,6 +101,14 @@ impl Dma {
     pub fn write(&self, offset: usize, value: u32) {
         // SAFETY: as above.
         unsafe { self.address::<u32>(offset).write_volatile(value) }
+    }
+
+    pub fn fill(&self, offset: usize, from: &[u8]) {
+        assert!(offset + from.len() <= self.len);
+        for (i, &byte) in from.iter().enumerate() {
+            // SAFETY: in range, and ours.
+            unsafe { ((self.at + (offset + i) as u64) as *mut u8).write_volatile(byte) };
+        }
     }
 
     /// Copies out what the device has written, once it says it is done.

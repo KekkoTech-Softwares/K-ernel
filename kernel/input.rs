@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Softwares
 //
 // input.rs — what is typed, from whatever device it comes.
 //
@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use crate::console::{self, Color, kprint, krow};
 use crate::ktest::kcheck;
 use crate::lock::Lock;
-use crate::{TIMER_HZ, arch, task};
+use crate::{TIMER_HZ, arch, keyboard, task};
 
 const SIZE: usize = 256;
 /// More than this on one line is not taken: with the prompt, it fits the screen.
@@ -172,7 +172,7 @@ pub fn wait() -> char {
 
 /// The question detect_keymap() waits an answer to. `current` is what stays without one.
 pub fn question(current: usize) -> String {
-    let otherwise = alloc::format!("Enter, or nothing: {}.", arch::KEYMAPS[current]);
+    let otherwise = alloc::format!("Enter, or nothing: {}.", keyboard::KEYMAPS[current]);
     alloc::format!(
         "  ┌──────────────────────────────────────────────────────────┐
   │                                                          │
@@ -190,21 +190,21 @@ pub fn question(current: usize) -> String {
 /// same for all. So one key is asked for, that sits in a different place on each.
 /// Not for long: a server may have nobody in front of it.
 pub fn choose_keymap() {
-    let Some(current) = arch::keymap() else { return };
+    let Some(current) = keyboard::keymap() else { return };
     // Not in the log: the answer is enough there.
     let before = console::set_channels(console::DEVICES);
     console::colored(Color::Yellow, format_args!("\n{}\n", question(current)));
     console::set_channels(before);
-    krow!("keyboard", "{}", arch::KEYMAPS[detect_keymap(current)]);
+    krow!("keyboard", "{}", keyboard::KEYMAPS[detect_keymap(current)]);
 }
 
 /// Waits for the answer, and uses it. Without one, `chosen`.
 pub fn detect_keymap(mut chosen: usize) -> usize {
-    arch::guess_keymap(); // whatever was typed before the question
+    keyboard::guess_keymap(); // whatever was typed before the question
     forget();
     let end = arch::timer_ticks() + 5 * TIMER_HZ as u64;
     while arch::timer_ticks() < end {
-        if let Some(guess) = arch::guess_keymap() {
+        if let Some(guess) = keyboard::guess_keymap() {
             chosen = guess;
             break;
         }
@@ -214,7 +214,7 @@ pub fn detect_keymap(mut chosen: usize) -> usize {
         task::sleep(1);
     }
     forget(); // the answer is not a command
-    arch::set_keymap(chosen);
+    keyboard::set_keymap(chosen);
     chosen
 }
 

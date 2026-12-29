@@ -16,7 +16,7 @@ use crate::ktest::kcheck;
 use crate::mm::pmm;
 use crate::disk::{self, Disk};
 use crate::volume::{self, Drive};
-use crate::{TIMER_HZ, arch, input, task, version};
+use crate::{TIMER_HZ, arch, input, keyboard, task, version};
 
 /// One less than the screen has on each side: a full row would wrap by itself.
 const WIDTH: usize = 78;
@@ -216,8 +216,8 @@ fn system() -> String {
 }
 
 fn settings() -> String {
-    let (layout, detect) = match arch::keymap() {
-        Some(i) => (arch::KEYMAPS[i], "press D to detect it again"),
+    let (layout, detect) = match keyboard::keymap() {
+        Some(i) => (keyboard::KEYMAPS[i], "press D to detect it again"),
         None => ("chosen by the terminal at the other end", "no keyboard here"),
     };
     String::from("Keyboard\n") + &row("layout", layout) + &row("detection", detect)
@@ -272,7 +272,7 @@ pub fn pages() -> Option<char> {
                 None => {} // a second has passed: some of them change
                 Some('\t') => break,
                 Some('d' | 'D') if page == SETTINGS => {
-                    if let Some(current) = arch::keymap() {
+                    if let Some(current) = keyboard::keymap() {
                         show(page, &input::question(current));
                         input::detect_keymap(current);
                     }
@@ -297,7 +297,7 @@ pub fn test() {
     kcheck!(bar(1, 4, 8) == "██░░░░░░" && bar(0, 4, 2) == "░░" && bar(4, 4, 2) == "██");
     kcheck!(bar(1, 1000, 3) == "█░░" && bar(9, 4, 2) == "██" && bar(0, 0, 2) == "░░");
     // A box: all its rows start and end in the same place.
-    kcheck!((0..arch::KEYMAPS.len()).all(|i| {
+    kcheck!((0..keyboard::KEYMAPS.len()).all(|i| {
         input::question(i).lines().all(|l| l.starts_with("  ") && l.chars().count() == 62)
     }));
     kcheck!(PAGES[SETTINGS - 1].0 == "Settings" && settings().starts_with("Keyboard\n"));
