@@ -173,6 +173,15 @@ impl<'a> Pmm<'a> {
     pub fn free_frames(&self) -> usize {
         self.free.iter().map(|w| w.count_ones() as usize).sum()
     }
+
+    /// Are there at least `count`? Without counting them all.
+    pub fn has_free(&self, count: usize) -> bool {
+        let mut found = 0;
+        self.free[self.hint / 32..].iter().any(|w| {
+            found += w.count_ones() as usize;
+            found >= count
+        })
+    }
 }
 
 /// Where RAM ends, and where `size(end)` bytes fit without stepping on anything:
@@ -287,4 +296,8 @@ pub fn free_kib() -> u64 {
 
 pub fn free_frames() -> usize {
     PMM.with(|pmm| pmm.free_frames())
+}
+
+pub fn has_free(count: usize) -> bool {
+    PMM.with(|pmm| pmm.has_free(count))
 }

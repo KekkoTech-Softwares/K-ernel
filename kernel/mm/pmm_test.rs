@@ -87,6 +87,7 @@ fn test_map() {
     kcheck!(pmm.load(MemoryMap::new(&b[..used], 24)).is_ok());
     // 64 frames, minus frame 0 (partly RAM) and frames 2 and 3 (reserved).
     kcheck!(pmm.free_frames() == 61);
+    kcheck!(pmm.has_free(61) && !pmm.has_free(62));
     kcheck!(pmm.alloc(1, 1) == Some(1) && pmm.alloc(1, 1) == Some(4));
 }
 

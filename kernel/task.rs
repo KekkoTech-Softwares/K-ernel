@@ -31,6 +31,13 @@ const SLOT: u64 = 64 * 1024;
 const STACK_SIZE: u64 = 32 * 1024;
 const MAX_STACKS: u64 = 1 << 20;
 
+/// The most a new task can take: its stack, three tables to map it, and four small
+/// things on the heap, each of them a frame at worst (Task::entry, Task::sp, Shared
+/// and its keys). Box and Arc cannot say that there is no memory: they panic. So it
+/// is looked at before, all together, with interrupts off.
+// ponytail: true with one CPU. With two, somebody else can take them in between.
+const FRAMES_FOR_A_TASK: usize = (STACK_SIZE / pmm::FRAME_SIZE) as usize + 3 + 4;
+
 fn stack(slot: u64) -> Range<u64> {
     // One slot further up: below the first stack there must be a hole as well.
     let start = STACKS + (slot + 1) * SLOT;
@@ -149,17 +156,18 @@ struct Switch {
 }
 
 impl Scheduler {
-    /// Room for every task in every list, made while there is time: moving one from
-    /// list to list happens in an interrupt, and must not need memory.
-    fn make_room(&mut self) {
-        let all = self.slots as usize + 2;
-        self.ready.reserve(all - self.ready.len());
-        self.sleeping.reserve(all - self.sleeping.len());
-        self.free_slots.reserve(all - self.free_slots.len());
-    }
-
-    /// None: no memory for it.
+    /// A stack for one more task, once there is memory for all the rest too: whoever
+    /// gets it can go on to create() without failing, as long as nobody else runs.
     fn new_slot(&mut self) -> Option<u64> {
+        // Room for every task in every list, made while there is time: moving one from
+        // list to list happens in an interrupt, and must not need memory.
+        let all = self.slots as usize + 3;
+        self.ready.try_reserve(all - self.ready.len()).ok()?;
+        self.sleeping.try_reserve(all - self.sleeping.len()).ok()?;
+        self.free_slots.try_reserve(all - self.free_slots.len()).ok()?;
+        if !pmm::has_free(FRAMES_FOR_A_TASK) {
+            return None;
+        }
         if let Some(slot) = self.free_slots.pop() {
             return Some(slot);
         }
@@ -176,14 +184,13 @@ impl Scheduler {
         Some(slot)
     }
 
-    fn create(&mut self, name: &'static str, entry: Option<Entry>, idle: bool) -> Option<Task> {
-        let slot = self.new_slot()?;
-        self.make_room();
+    /// `slot` comes from new_slot(), under the same lock.
+    fn create(&mut self, slot: u64, name: &'static str, entry: Option<Entry>, idle: bool) -> Task {
         let stack_top = stack(slot).end;
         // SAFETY: a stack of STACK_SIZE bytes that no task is using.
         let sp = unsafe { arch::prepare_stack(stack_top, start) };
         self.ids += 1;
-        Some(Task {
+        Task {
             id: self.ids - 1,
             name,
             sp: Arc::new(AtomicU64::new(sp)),
@@ -192,7 +199,7 @@ impl Scheduler {
             entry,
             program: None,
             idle,
-        })
+        }
     }
 
     fn wake(&mut self, now: u64) {
@@ -300,7 +307,9 @@ pub fn init() {
             ids: 1,
             slots: 0,
         });
+        let slot = scheduler.new_slot().expect("task: no memory to start");
         let idle = scheduler.create(
+            slot,
             "idle",
             Some(Box::new(|| {
                 loop {
@@ -309,21 +318,22 @@ pub fn init() {
             })),
             true,
         );
-        let idle = idle.expect("task: no memory to start");
         scheduler.idle = Some(idle);
     });
 }
 
-/// Starts a task. It ends when `f` returns.
-// ponytail: no memory is a panic. An error to return, before anything from outside
-// the kernel can ask for a task.
-pub fn spawn(name: &'static str, f: impl FnOnce() + Send + 'static) {
-    let entry = Box::new(f);
+/// Starts a task. It ends when `f` returns. Err: it cannot be, and why.
+pub fn spawn<F: FnOnce() + Send + 'static>(name: &'static str, f: F) -> Result<(), &'static str> {
+    const { assert!(size_of::<F>() <= pmm::FRAME_SIZE as usize) } // see FRAMES_FOR_A_TASK
+    // Out here, so that a refusal drops it with the scheduler free: it may need it.
+    let mut f = Some(f);
     SCHEDULER.with(|s| {
         let s = s.as_mut().expect("task: spawn() before init()");
-        let task = s.create(name, Some(entry), false).expect("task: no memory for a stack");
+        let slot = s.new_slot().ok_or("no memory left")?;
+        let task = s.create(slot, name, f.take().map(|f| Box::new(f) as Entry), false);
         s.ready.push_back(task);
-    });
+        Ok(())
+    })
 }
 
 /// Starts a program. Err: it cannot be, and why.
@@ -334,18 +344,19 @@ pub fn start_program(
 ) -> Result<Program, &'static str> {
     let elf = Elf::new(file).ok_or("not a program for this machine")?;
     let (space, entry, stack) = Space::load(&elf)?;
-    let shared = Arc::new(Shared {
-        stopped: AtomicBool::new(false),
-        // All the room now: keys arrive with interrupts off.
-        keys: Lock::new(VecDeque::with_capacity(MAX_KEYS)),
-        outcome: Lock::new(None),
-    });
-    let start = Some((entry, stack, argument));
-    let running = Running { space, start, shared: shared.clone() };
+    let mut space = Some(space); // as in spawn()
     SCHEDULER.with(|s| {
         let s = s.as_mut().expect("task: a program before init()");
-        let mut task = s.create(name, None, false).ok_or("no memory left")?;
-        task.program = Some(running);
+        let slot = s.new_slot().ok_or("no memory left")?;
+        let shared = Arc::new(Shared {
+            stopped: AtomicBool::new(false),
+            // All the room now: keys arrive with interrupts off.
+            keys: Lock::new(VecDeque::with_capacity(MAX_KEYS)),
+            outcome: Lock::new(None),
+        });
+        let mut task = s.create(slot, name, None, false);
+        let start = Some((entry, stack, argument));
+        task.program = space.take().map(|space| Running { space, start, shared: shared.clone() });
         s.ready.push_back(task);
         Ok(Program(shared))
     })
