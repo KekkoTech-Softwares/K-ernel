@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+# Copyright (c) 2026 KekkoTech Software (Matteo Checcacci)
 #
 # config.mk — x86-64: a disk image, for CDs and USB sticks, that GRUB boots
 # through Multiboot 2 from both a BIOS and UEFI.

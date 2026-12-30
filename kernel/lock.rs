@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares
+// Copyright (c) 2026 KekkoTech Software
 //
 // lock.rs — data that more than one piece of code may want at once.
 

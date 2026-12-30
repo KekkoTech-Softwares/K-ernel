@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares
+// Copyright (c) 2026 KekkoTech Software
 //
 // fat.rs — files in FAT32, the format of USB sticks and of the partition UEFI starts from.
 //

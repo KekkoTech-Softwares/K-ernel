@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares
+// Copyright (c) 2026 KekkoTech Software
 //
 // ahci.rs — SATA disks, behind the controller of nearly every PC that has some.
 //

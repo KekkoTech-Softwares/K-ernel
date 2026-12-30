@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Software (Matteo Checcacci)
 //
 // trial.rs — a program that misbehaves in every way we could think of, one at a
 // time: which one is in the argument. kernel/user_test.rs knows how each must end.

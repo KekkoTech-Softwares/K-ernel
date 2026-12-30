@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares
+// Copyright (c) 2026 KekkoTech Software
 //
 // tests.rs — boot self tests of the machine layer. They ask the hardware what
 // it holds, not the kernel what it meant to write. Layouts are not here: a

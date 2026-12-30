@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+# Copyright (c) 2026 KekkoTech Software (Matteo Checcacci)
 #
 # Builds the image if needed and opens a shell in the K-ernel toolchain
 # container, or runs there the command it is given: docker/run.sh make image. The project is mounted at /kernel inside the container, so edits

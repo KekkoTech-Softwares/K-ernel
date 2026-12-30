@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Software (Matteo Checcacci)
 //
 // heap.rs — the kernel's own dynamic memory: what Box, Vec and the rest of the
 // alloc crate stand on.

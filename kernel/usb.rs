@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares
+// Copyright (c) 2026 KekkoTech Software
 //
 // usb.rs — what is plugged in: keyboards, and sticks and disks to read.
 //

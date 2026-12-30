@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares
+// Copyright (c) 2026 KekkoTech Software
 //
 // version.rs — the one place where the version is written.
 
@@ -10,7 +10,7 @@ pub const NAME: &str = "K-ernel";
 pub const VERSION: &str = "0.6.0";
 pub const CODENAME: &str = "Leonardo";
 pub const STAGE: &str = "Pre-Alpha";
-pub const COPYRIGHT: &str = "Copyright (C) 2026 KekkoTech Softwares";
+pub const COPYRIGHT: &str = "Copyright (C) 2026 KekkoTech Software";
 pub const HOME: &str = "kekko.tech/k-ernel";
 const RUST: [&str; 3] = ["Rust core, alloc", "MIT or Apache-2.0", "the base of the language"];
 

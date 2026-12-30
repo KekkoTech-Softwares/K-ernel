@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Software (Matteo Checcacci)
 //
 // user_test.rs — self tests for programs: one that tries what must not work, and the
 // kernel that is still there afterwards. They need the timer, as task_test.rs.

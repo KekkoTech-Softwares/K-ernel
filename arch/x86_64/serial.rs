@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Software (Matteo Checcacci)
 //
 // serial.rs — COM1: the kernel log. Unlike the screen it has a history, and QEMU
 // can send it to the host terminal. Polled on the way out, by interrupt on the way

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Software (Matteo Checcacci)
 //
 // vectors.s — the 16 exception vectors, and the frame they all build.
 

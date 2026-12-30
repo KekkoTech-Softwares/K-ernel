@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Software (Matteo Checcacci)
 //
 // vga.rs — 80x25 text terminal: a grid of 2-byte cells, character in the low byte,
 // colour in the high one. The VGA shows the ones at 0xB8000 by itself; where the

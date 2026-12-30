@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Software (Matteo Checcacci)
 //
 // multiboot.rs — what GRUB leaves behind (Multiboot 2), read as untrusted input: a
 // list of tags, each with a type and a size.

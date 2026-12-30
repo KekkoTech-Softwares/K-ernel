@@ -258,8 +258,8 @@ Every source file carries an [SPDX](https://spdx.dev/) identifier at the top,
 so the license stays attached to each file even when extracted from the
 project.
 
-Created and maintained by **KekkoTech Softwares**.
-Copyright © 2026 KekkoTech Softwares.
+Created and maintained by **KekkoTech Software**.
+Copyright © 2026 KekkoTech Software.
 
 ---
 
@@ -515,5 +515,5 @@ Ogni file sorgente riporta in testa un identificatore [SPDX](https://spdx.dev/),
 così la licenza resta associata al singolo file anche se viene estratto dal
 progetto.
 
-Creato e mantenuto da **KekkoTech Softwares**.
-Copyright © 2026 KekkoTech Softwares.
+Creato e mantenuto da **KekkoTech Software**.
+Copyright © 2026 KekkoTech Software.

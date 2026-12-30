@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares (Matteo Checcacci)
+// Copyright (c) 2026 KekkoTech Software (Matteo Checcacci)
 //
 // boot.s — Multiboot 2 header, and the road from 32-bit protected mode to a
 // 64-bit kernel running in the upper half of the address space.

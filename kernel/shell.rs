@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares
+// Copyright (c) 2026 KekkoTech Software
 //
 // shell.rs — the prompt, and the commands behind it. Part of the kernel until there
 // is a user space to move it to.

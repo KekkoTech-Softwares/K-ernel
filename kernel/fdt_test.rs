@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Copyright (c) 2026 KekkoTech Softwares
+// Copyright (c) 2026 KekkoTech Software
 //
 // fdt_test.rs — boot self tests for the device tree parser, on a tree built by
 // hand and then broken in every way we could think of.
